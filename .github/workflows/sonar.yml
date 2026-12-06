@@ -1,0 +1,175 @@
+# Copyright the SwiftSecp384k1 contributors.
+# SPDX-License-Identifier: MIT
+name: SonarQube
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sonar-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  coverage:
+    name: Swift Coverage Collect (Linux Swift 6.0)
+    runs-on: ubuntu-latest
+    container:
+      image: swift:6.0-noble
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run Swift tests with code coverage
+        run: |
+          swift test --only-use-versions-from-resolved-file --enable-code-coverage \
+            -Xswiftc -strict-concurrency=complete -Xswiftc -warnings-as-errors
+          cp "$(swift test --show-codecov-path)" swift-codecov.json
+
+      - name: Upload Swift llvm-cov JSON report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: swift-codecov
+          path: swift-codecov.json
+          retention-days: 1
+
+  coverage-gate:
+    name: Enforce >= 80% Line Coverage Gate
+    needs: [coverage]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download Swift coverage report
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: swift-codecov
+          path: .
+
+      - name: Convert llvm-cov JSON and enforce >= 80% line coverage
+        run: python3 scripts/llvm-cov-to-sonar.py
+
+      - name: Upload Sonar Generic Coverage XML report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sonar-coverage
+          path: sonar-coverage.xml
+          retention-days: 1
+
+  sonarcloud:
+    name: SonarQube Cloud (SonarCloud)
+    needs: [coverage-gate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check SonarQube Cloud credentials
+        id: creds
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          if [ -n "$SONAR_TOKEN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### SonarQube Cloud CI scan skipped"
+              echo "Repository secret \`SONAR_TOKEN\` is not configured. Coverage gate (>= 80%) still ran in \`coverage-gate\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Checkout repository
+        if: steps.creds.outputs.enabled == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Download Sonar coverage XML report
+        if: steps.creds.outputs.enabled == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sonar-coverage
+          path: .
+
+      - name: SonarQube Cloud Scan
+        if: steps.creds.outputs.enabled == 'true'
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          args: >
+            -Dsonar.organization=jeon1691
+            -Dsonar.coverageReportPaths=sonar-coverage.xml
+
+      - name: SonarQube Cloud Quality Gate
+        if: steps.creds.outputs.enabled == 'true'
+        uses: SonarSource/sonarqube-quality-gate-action@7a5fffe8e523c40e0c740b6bc2712ab503e52efa # v1.2.1
+        timeout-minutes: 5
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+  sonarqube-server:
+    name: SonarQube Server
+    needs: [coverage-gate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check SonarQube Server credentials
+        id: creds
+        env:
+          SONARQUBE_TOKEN: ${{ secrets.SONARQUBE_TOKEN }}
+          SONARQUBE_HOST_URL: ${{ vars.SONARQUBE_HOST_URL || secrets.SONARQUBE_HOST_URL }}
+        run: |
+          if [ -n "$SONARQUBE_TOKEN" ] && [ -n "$SONARQUBE_HOST_URL" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### SonarQube Server scan skipped"
+              echo "Configure repository secret \`SONARQUBE_TOKEN\` and repository variable/secret \`SONARQUBE_HOST_URL\` to enable self-hosted SonarQube Server analysis."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Checkout repository
+        if: steps.creds.outputs.enabled == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Download Sonar coverage XML report
+        if: steps.creds.outputs.enabled == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sonar-coverage
+          path: .
+
+      - name: SonarQube Server Scan
+        if: steps.creds.outputs.enabled == 'true'
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env:
+          SONAR_TOKEN: ${{ secrets.SONARQUBE_TOKEN }}
+          SONAR_HOST_URL: ${{ vars.SONARQUBE_HOST_URL || secrets.SONARQUBE_HOST_URL }}
+        with:
+          args: -Dsonar.coverageReportPaths=sonar-coverage.xml
+
+      - name: SonarQube Server Quality Gate
+        if: steps.creds.outputs.enabled == 'true'
+        uses: SonarSource/sonarqube-quality-gate-action@7a5fffe8e523c40e0c740b6bc2712ab503e52efa # v1.2.1
+        timeout-minutes: 5
+        env:
+          SONAR_TOKEN: ${{ secrets.SONARQUBE_TOKEN }}
+          SONAR_HOST_URL: ${{ vars.SONARQUBE_HOST_URL || secrets.SONARQUBE_HOST_URL }}

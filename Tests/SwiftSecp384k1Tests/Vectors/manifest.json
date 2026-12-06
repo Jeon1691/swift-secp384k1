@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "upstreams": {
+    "roasbeef": {
+      "repository": "https://github.com/Roasbeef/secp384k1",
+      "commit": "b6cb6510c1d1a0613d27fbaf805a49e9012e4cb8",
+      "license": null,
+      "vectorPolicy": "in-repo-clean-room-python-only"
+    },
+    "callebtc": {
+      "repository": "https://github.com/callebtc/secp384k1",
+      "commit": "5ec157929d09afa74906572a656eaaa05d9553a0",
+      "license": "MIT",
+      "vectorPolicy": "mit-attributed-and-independent-python"
+    }
+  },
+  "note": "Stage 0 environment scaffold. Each registered vector entry requires `profile` (roasbeef|callebtc|sha384-common), `source`, and lowercase hex `sha256`.",
+  "vectors": {}
+}

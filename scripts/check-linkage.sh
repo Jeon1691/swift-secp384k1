@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Copyright the SwiftSecp384k1 contributors.
+# SPDX-License-Identifier: MIT
+# Verify that SwiftSecp384k1 compiles and links with ZERO Foundation, CryptoKit,
+# CommonCrypto, or Security framework/library dependencies (POSIX shell only; no python3 required).
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd -P)"
+OS_NAME="$(uname -s)"
+FORBIDDEN_PATTERN='Foundation|libFoundation|CryptoKit|CommonCrypto|Security\.framework'
+
+if [ "$OS_NAME" = "Darwin" ]; then
+  WORK_DIR="$(mktemp -d)"
+  trap 'rm -rf "$WORK_DIR"' EXIT
+  SDK_PATH="$(xcrun --show-sdk-path)"
+
+  find "$ROOT_DIR/Sources" -name '*.swift' -print0 | sort -z | xargs -0 \
+    swiftc -sdk "$SDK_PATH" -O -whole-module-optimization -parse-as-library \
+    -module-name SwiftSecp384k1 \
+    -emit-module -emit-module-path "$WORK_DIR/SwiftSecp384k1.swiftmodule" \
+    -emit-object -o "$WORK_DIR/SwiftSecp384k1.o"
+
+  if otool -l "$WORK_DIR/SwiftSecp384k1.o" | grep -A4 'LC_LINKER_OPTION' | grep -Eq "$FORBIDDEN_PATTERN"; then
+    echo "ERROR: Forbidden auto-link option found in SwiftSecp384k1.o:" >&2
+    otool -l "$WORK_DIR/SwiftSecp384k1.o" | grep -A4 'LC_LINKER_OPTION' >&2
+    exit 1
+  fi
+
+  swiftc -sdk "$SDK_PATH" -O -parse-as-library -I "$WORK_DIR" \
+    "$ROOT_DIR/Examples/SwiftSecp384k1Consumer/Sources/SwiftSecp384k1Consumer/main.swift" \
+    "$WORK_DIR/SwiftSecp384k1.o" \
+    -o "$WORK_DIR/SwiftSecp384k1Consumer"
+
+  LINK_OUT="$(otool -L "$WORK_DIR/SwiftSecp384k1Consumer")"
+  echo "$LINK_OUT"
+  if printf '%s\n' "$LINK_OUT" | grep -Eq "$FORBIDDEN_PATTERN"; then
+    echo "ERROR: Forbidden dynamic library linked on macOS." >&2
+    exit 1
+  fi
+
+  "$WORK_DIR/SwiftSecp384k1Consumer"
+  echo "Verified zero Foundation/crypto framework linkage on macOS (SwiftSecp384k1.o + direct consumer)."
+else
+  BIN="${1:-$ROOT_DIR/Examples/SwiftSecp384k1Consumer/.build/release/SwiftSecp384k1Consumer}"
+  if [ ! -f "$BIN" ]; then
+    echo "ERROR: Consumer binary not found at $BIN" >&2
+    exit 1
+  fi
+  LINK_OUT="$(ldd "$BIN")"
+  echo "$LINK_OUT"
+  if printf '%s\n' "$LINK_OUT" | grep -Eq "$FORBIDDEN_PATTERN"; then
+    echo "ERROR: Forbidden dynamic library linked on Linux ($BIN)." >&2
+    exit 1
+  fi
+  echo "Verified zero Foundation/crypto dynamic library linkage on Linux ($BIN)."
+fi

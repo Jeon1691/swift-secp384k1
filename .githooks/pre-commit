@@ -1,0 +1,22 @@
+#!/bin/sh
+# Copyright the SwiftSecp384k1 contributors.
+# SPDX-License-Identifier: MIT
+# Reject commits that violate source header, zero-dependency, curve parameter, or vector manifest checks.
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+
+# Guard against silently committing partially staged tracked files that diverge from the working tree.
+STAGED_FILES="$(git diff --cached --name-only)"
+if [ -n "$STAGED_FILES" ]; then
+  for file in $STAGED_FILES; do
+    if ! git diff --quiet -- "$file"; then
+      echo "ERROR: '$file' has unstaged changes alongside staged changes. Stage or stash them before committing." >&2
+      exit 1
+    fi
+  done
+fi
+
+python3 scripts/check-source-headers.py
+python3 scripts/check-no-deps.py
+python3 scripts/verify-curve-params.py
+python3 scripts/check-vectors.py

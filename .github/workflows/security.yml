@@ -1,0 +1,98 @@
+# Copyright the SwiftSecp384k1 contributors.
+# SPDX-License-Identifier: MIT
+name: security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '15 18 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-supply-chain-and-vectors:
+    name: Dependency Gate, Swift 6 Mode, and Vector Manifest
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check first-party SPDX notices
+        run: python3 scripts/check-source-headers.py
+      - name: Check zero dependencies and stdlib-only imports
+        run: python3 scripts/check-no-deps.py
+      - name: Verify curve parameters and CurveSpec parity
+        run: python3 -O scripts/verify-curve-params.py
+      - name: Verify vector manifest SHA-256 digests and orphan files
+        run: python3 scripts/check-vectors.py
+      - name: Build and test in Swift 6 language mode
+        run: |
+          swift build --only-use-versions-from-resolved-file --target SwiftSecp384k1 \
+            -Xswiftc -swift-version -Xswiftc 6 -Xswiftc -warnings-as-errors
+          swift test -c release -Xswiftc -swift-version -Xswiftc 6 -Xswiftc -warnings-as-errors
+
+  fuzz:
+    name: libFuzzer + ASan untrusted-input fuzzing (Linux)
+    runs-on: ubuntu-latest
+    container:
+      image: swift:6.0-noble
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate standalone Fuzz package manifest
+        run: swift package --package-path Fuzz dump-package > /dev/null
+      - name: Build SwiftSecp384k1Fuzz with libFuzzer + ASan
+        run: |
+          mkdir -p Fuzz/.build
+          find Sources -name '*.swift' -print0 | sort -z | xargs -0 \
+            swiftc -O -whole-module-optimization -parse-as-library \
+            -sanitize=fuzzer,address -warnings-as-errors \
+            -module-name SwiftSecp384k1 \
+            -emit-module -emit-module-path Fuzz/.build/SwiftSecp384k1.swiftmodule \
+            -emit-object -o Fuzz/.build/SwiftSecp384k1.o
+          swiftc -O -parse-as-library -sanitize=fuzzer,address -warnings-as-errors \
+            -I Fuzz/.build \
+            Fuzz/Sources/SwiftSecp384k1Fuzz/FuzzTarget.swift \
+            Fuzz/.build/SwiftSecp384k1.o \
+            -o Fuzz/.build/SwiftSecp384k1Fuzz
+      - name: Run libFuzzer + ASan against synthetic seed corpus
+        run: |
+          mkdir -p Fuzz/corpus
+          Fuzz/.build/SwiftSecp384k1Fuzz -max_total_time=45 -max_len=8192 Fuzz/corpus Fuzz/seeds
+
+  repeatable-and-hardening:
+    name: Repeatable Build, Zero-Foundation Linkage & ELF Hardening (Linux)
+    runs-on: ubuntu-latest
+    container:
+      image: swift:6.0-noble
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify bit-for-bit repeatable SwiftSecp384k1 build
+        run: ./scripts/check-repeatable-build.sh
+      - name: Verify Release consumer ELF hardening (PIE, NX stack, RELRO) and zero Foundation linkage
+        run: |
+          (cd Examples/SwiftSecp384k1Consumer && \
+            swift build --only-use-versions-from-resolved-file -c release \
+              -Xswiftc -strict-concurrency=complete -Xswiftc -warnings-as-errors)
+          BIN="Examples/SwiftSecp384k1Consumer/.build/release/SwiftSecp384k1Consumer"
+          ./scripts/check-linkage.sh "$BIN"
+          READELF="$(command -v readelf || command -v llvm-readelf)"
+          "$READELF" -h "$BIN" | grep -q "Type:.*DYN"
+          "$READELF" -lW "$BIN" | awk '$1 == "GNU_RELRO" { found=1 } END { exit !found }'
+          "$READELF" -lW "$BIN" | awk '$1 == "GNU_STACK" { print $7 }' | grep -qx "RW"
+          echo "Verified Linux ELF hardening: ET_DYN (PIE), GNU_RELRO, non-executable GNU_STACK (RW)."
