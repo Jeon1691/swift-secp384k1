@@ -14,6 +14,19 @@
       "vectorPolicy": "mit-attributed-and-independent-python"
     }
   },
-  "note": "Stage 0 environment scaffold. Each registered vector entry requires `profile` (roasbeef|callebtc|sha384-common), `source`, and lowercase hex `sha256`.",
-  "vectors": {}
+  "note": "Registered test vector inventory. Each entry requires `profile` (roasbeef|callebtc|sha384-common), `source`, and lowercase hex `sha256`.",
+  "vectors": {
+    "stage1-roasbeef.json": {
+      "profile": "roasbeef",
+      "source": "in-repo-clean-room-python:scripts/generate-stage1-vectors.py",
+      "seed": "swift-secp384k1:stage1:roasbeef:v2",
+      "sha256": "9ab27594794bc8c4a2164efc29187a82d38e7bdb86f640d2b45538802d651fa0"
+    },
+    "stage1-callebtc.json": {
+      "profile": "callebtc",
+      "source": "in-repo-clean-room-python:scripts/generate-stage1-vectors.py",
+      "seed": "swift-secp384k1:stage1:callebtc:v2",
+      "sha256": "c839362611d650299a53ef9983a439cc68de22e4fa42193e7bc90325412d458c"
+    }
+  }
 }

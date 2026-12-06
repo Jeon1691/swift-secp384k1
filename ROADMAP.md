@@ -4,7 +4,7 @@ This roadmap tracks the staged pure-Swift implementation of the compile-time
 dual-profile `secp384k1` curve and Schnorr verifier pinned in
 [ADR-001](docs/adr/ADR-001-curve-and-encoding-spec.md).
 
-## Stage 0 — Environment & Specification Lock (Current)
+## Stage 0 — Environment & Specification Lock (Completed)
 
 - Lock compile-time profile types (`Secp384k1Profile`, `CallebtcSecp384k1`,
   `RoasbeefSecp384k1`) with zero ambient default profile and internal-only
@@ -16,7 +16,7 @@ dual-profile `secp384k1` curve and Schnorr verifier pinned in
   and Linux Swift 6.0 (`swift:6.0-noble`), plus 40-round Miller-Rabin, Hasse
   uniqueness, MOV lower-bound, ECPP certificate, and upstream Go checks.
 
-## Stage 1 — Field & Scalar Arithmetic
+## Stage 1 — Field & Scalar Arithmetic (Completed)
 
 - Implement canonical 6-limb `FieldElement<Profile>` (`mod p`) and
   `Scalar<Profile>` (`mod n`) using `multipliedFullWidth` and overflow-reporting

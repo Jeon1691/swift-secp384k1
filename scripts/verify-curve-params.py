@@ -147,23 +147,22 @@ def trial_factor_smooth_part(val: int, bound: int = 100_000) -> tuple[int, int]:
     return val // rem, rem
 
 
-def parse_enum_parameters_block(source: str, enum_name: str) -> str:
+def parse_enum_block(source: str, enum_name: str) -> str:
     enum_marker = f"public enum {enum_name}: Secp384k1InternalProfile"
     enum_pos = source.find(enum_marker)
     require(enum_pos >= 0, f"Could not locate `{enum_marker}` in CurveSpec.swift")
-    marker = "static let parameters = CurveParameters("
-    start = source.find(marker, enum_pos)
-    require(start >= 0, f"Could not locate parameters block inside `{enum_name}`")
+    brace_start = source.find("{", enum_pos)
+    require(brace_start >= 0, f"Could not locate body for `{enum_name}`")
     depth = 0
-    for idx in range(start + len(marker) - 1, len(source)):
+    for idx in range(brace_start, len(source)):
         ch = source[idx]
-        if ch == "(":
+        if ch == "{":
             depth += 1
-        elif ch == ")":
+        elif ch == "}":
             depth -= 1
             if depth == 0:
-                return source[start:idx + 1]
-    require(False, f"Unterminated CurveParameters block inside `{enum_name}`")
+                return source[brace_start:idx + 1]
+    require(False, f"Unterminated enum body for `{enum_name}`")
     return ""
 
 
@@ -211,7 +210,9 @@ def verify_profile(enum_name: str, cfg: dict, spec_source: str) -> None:
     require(n < p, f"{enum_name}: expected n < p")
     require(p % 12 == 7, f"{enum_name}: expected p == 7 mod 12")
     require(c.bit_length() == cfg["c_bits"], f"{enum_name}: unexpected c bit length")
+    require(c < (1 << 28), f"{enum_name}: fieldFoldConstant must satisfy c < 2^28")
     require(comp.bit_length() == 193, f"{enum_name}: expected 193-bit 2^384 - n")
+    require((comp >> 192) == 1, f"{enum_name}: expected scalarComplement l3 == 1 and l4 == l5 == 0")
 
     # Independent Miller-Rabin primality checks (40 rounds)
     require(is_probable_prime(p, 40), f"{enum_name}: p failed 40-round Miller-Rabin")
@@ -266,7 +267,7 @@ def verify_profile(enum_name: str, cfg: dict, spec_source: str) -> None:
     require(pow(y4, 2, p) == rhs4, f"{enum_name}: expected x=4 cross-curve lift check to hold")
 
     # Verify EVERY field in CurveSpec.swift matches bit-for-bit
-    block = parse_enum_parameters_block(spec_source, enum_name)
+    block = parse_enum_block(spec_source, enum_name)
     require(parse_swift_string(block, "upstreamRepository") == cfg["repo"], f"{enum_name}: upstreamRepository mismatch")
     require(parse_swift_string(block, "upstreamCommit") == cfg["commit"], f"{enum_name}: upstreamCommit mismatch")
     require(parse_swift_string(block, "upstreamLicense") == cfg["license"], f"{enum_name}: upstreamLicense mismatch")

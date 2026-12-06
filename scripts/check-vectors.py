@@ -20,7 +20,22 @@ def parse_pinned_commits_from_curvespec(root: Path) -> dict[str, str]:
         start = spec.find(f"public enum {enum_name}:")
         if start < 0:
             raise ValueError(f"Could not find `{enum_name}` in CurveSpec.swift")
-        match = re.search(r'upstreamCommit:\s*"([0-9a-f]{40})"', spec[start:start + 600])
+        brace = spec.find("{", start)
+        if brace < 0:
+            raise ValueError(f"Could not find body for `{enum_name}`")
+        depth = 0
+        end = -1
+        for idx in range(brace, len(spec)):
+            if spec[idx] == "{":
+                depth += 1
+            elif spec[idx] == "}":
+                depth -= 1
+                if depth == 0:
+                    end = idx + 1
+                    break
+        if end < 0:
+            raise ValueError(f"Unterminated body for `{enum_name}`")
+        match = re.search(r'upstreamCommit:\s*"([0-9a-f]{40})"', spec[brace:end])
         if not match:
             raise ValueError(f"Could not find upstreamCommit in `{enum_name}`")
         commits[key] = match.group(1)

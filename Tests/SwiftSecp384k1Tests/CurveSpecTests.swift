@@ -40,33 +40,64 @@ final class CurveSpecTests: XCTestCase {
         return (UInt384Limbs(l0: r0, l1: r1, l2: r2, l3: r3, l4: r4, l5: r5), c5)
     }
 
+    private struct LyingCountCollection: Collection {
+        let storage: [UInt8]
+        let reportedCount: Int
+
+        var startIndex: Int { storage.startIndex }
+        var endIndex: Int { storage.endIndex }
+        var count: Int { reportedCount }
+
+        func index(after i: Int) -> Int { storage.index(after: i) }
+        subscript(position: Int) -> UInt8 { storage[position] }
+    }
+
     private func assertProfileInvariants<P: Secp384k1InternalProfile>(_ profileType: P.Type) throws {
-        let params = profileType.parameters
-        let fold = UInt384Limbs(l0: params.fieldFoldConstant, l1: 0, l2: 0, l3: 0, l4: 0, l5: 0)
-        let (pPlusC, carryP) = Self.add384(params.fieldModulus, fold)
+        let arith = profileType.arithmetic
+        let fold = UInt384Limbs(l0: arith.fieldFoldConstant, l1: 0, l2: 0, l3: 0, l4: 0, l5: 0)
+        let (pPlusC, carryP) = Self.add384(arith.fieldModulus, fold)
         XCTAssertTrue(pPlusC.isZero)
         XCTAssertEqual(carryP, 1)
 
-        let (nPlusD, carryN) = Self.add384(params.groupOrder, params.scalarComplement)
+        // Structural arithmetic bounds required by FieldElement & Scalar reduction paths.
+        XCTAssertLessThan(arith.fieldFoldConstant, UInt64(1) << 28)
+        XCTAssertEqual(arith.scalarComplement.l3, 1)
+        XCTAssertEqual(arith.scalarComplement.l4, 0)
+        XCTAssertEqual(arith.scalarComplement.l5, 0)
+
+        let (nPlusD, carryN) = Self.add384(arith.groupOrder, arith.scalarComplement)
         XCTAssertTrue(nPlusD.isZero)
         XCTAssertEqual(carryN, 1)
 
         // p == 7 mod 12 => p mod 4 == 3 and p mod 3 == 1.
-        XCTAssertEqual(params.fieldModulus.l0 & 3, 3)
+        XCTAssertEqual(arith.fieldModulus.l0 & 3, 3)
         let mod3 =
-            ((params.fieldModulus.l0 % 3)
-                + (params.fieldModulus.l1 % 3)
-                + (params.fieldModulus.l2 % 3)
-                + (params.fieldModulus.l3 % 3)
-                + (params.fieldModulus.l4 % 3)
-                + (params.fieldModulus.l5 % 3)) % 3
+            ((arith.fieldModulus.l0 % 3)
+                + (arith.fieldModulus.l1 % 3)
+                + (arith.fieldModulus.l2 % 3)
+                + (arith.fieldModulus.l3 % 3)
+                + (arith.fieldModulus.l4 % 3)
+                + (arith.fieldModulus.l5 % 3)) % 3
         XCTAssertEqual(mod3, 1)
 
-        XCTAssertTrue(params.groupOrder.isLessThan(params.fieldModulus))
-        XCTAssertFalse(params.fieldModulus.isLessThan(params.groupOrder))
-        XCTAssertFalse(params.fieldModulus.isLessThan(params.fieldModulus))
-        XCTAssertTrue(params.generatorX.isLessThan(params.fieldModulus))
-        XCTAssertTrue(params.generatorY.isLessThan(params.fieldModulus))
+        // Addition-chain tail bounds and low-word exponent reconstruction for (p - 2) and (p + 1) / 4.
+        XCTAssertGreaterThanOrEqual(arith.leadingOneBitCount, 350)
+        XCTAssertEqual(arith.leadingOneBitCount + arith.inverseExponentTailBits, UInt384Limbs.bitWidth)
+        XCTAssertEqual(arith.leadingOneBitCount + arith.sqrtExponentTailBits, UInt384Limbs.bitWidth - 2)
+        XCTAssertLessThan(UInt64(arith.inverseExponentTail), UInt64(1) << arith.inverseExponentTailBits)
+        XCTAssertLessThan(UInt64(arith.sqrtExponentTail), UInt64(1) << arith.sqrtExponentTailBits)
+        let invMask = (UInt64(1) << arith.inverseExponentTailBits) - 1
+        XCTAssertEqual(UInt64(arith.inverseExponentTail), (arith.fieldModulus.l0 &- 2) & invMask)
+        let sqrtMask = (UInt64(1) << arith.sqrtExponentTailBits) - 1
+        let pPlusOneOver4Low = (arith.fieldModulus.l0 &+ 1) >> 2
+        XCTAssertEqual(UInt64(arith.sqrtExponentTail), pPlusOneOver4Low & sqrtMask)
+
+        XCTAssertTrue(arith.groupOrder.isLessThan(arith.fieldModulus))
+        XCTAssertFalse(arith.fieldModulus.isLessThan(arith.groupOrder))
+        XCTAssertFalse(arith.fieldModulus.isLessThan(arith.fieldModulus))
+        XCTAssertTrue(arith.generatorX.isLessThan(arith.fieldModulus))
+        XCTAssertTrue(arith.generatorY.isLessThan(arith.fieldModulus))
+        XCTAssertEqual(arith.generatorY.isOdd, profileType.generatorHasOddY)
         XCTAssertEqual(profileType.a, 0)
         XCTAssertEqual(profileType.cofactor, 1)
 
@@ -163,6 +194,7 @@ final class CurveSpecTests: XCTestCase {
         try assertProfileInvariants(CallebtcSecp384k1.self)
 
         // Profiles must remain strictly distinct.
+        XCTAssertNotEqual(RoasbeefSecp384k1.arithmetic, CallebtcSecp384k1.arithmetic)
         XCTAssertNotEqual(RoasbeefSecp384k1.parameters, CallebtcSecp384k1.parameters)
         XCTAssertNotEqual(RoasbeefSecp384k1.curveIdentifier, CallebtcSecp384k1.curveIdentifier)
         XCTAssertNotEqual(RoasbeefSecp384k1.encodingProfile, CallebtcSecp384k1.encodingProfile)
@@ -223,6 +255,22 @@ final class CurveSpecTests: XCTestCase {
                     .invalidByteLength(expected: CurveSpec.scalarByteCount, actual: length)
                 )
             }
+        }
+
+        // A Collection whose `count` disagrees with its actual materialized elements must throw, not trap.
+        let shortLying = LyingCountCollection(storage: [UInt8](repeating: 0, count: 16), reportedCount: 48)
+        XCTAssertThrowsError(try CanonicalFieldBytes<RoasbeefSecp384k1>(shortLying)) { error in
+            XCTAssertEqual(
+                error as? SwiftSecp384k1Error,
+                .invalidByteLength(expected: CurveSpec.fieldByteCount, actual: 16)
+            )
+        }
+        let longLying = LyingCountCollection(storage: [UInt8](repeating: 0, count: 64), reportedCount: 48)
+        XCTAssertThrowsError(try CanonicalScalarBytes<CallebtcSecp384k1>(longLying)) { error in
+            XCTAssertEqual(
+                error as? SwiftSecp384k1Error,
+                .invalidByteLength(expected: CurveSpec.scalarByteCount, actual: 64)
+            )
         }
     }
 

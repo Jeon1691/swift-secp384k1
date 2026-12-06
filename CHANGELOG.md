@@ -5,6 +5,25 @@ All notable changes to `SwiftSecp384k1` are documented in this file.
 ## [Unreleased]
 
 ### Added
+- Stage 1 canonical field & scalar arithmetic hardened after dual peer review
+  (Claude & Codex):
+  - Pure Swift stdlib 6-limb arithmetic (`LimbArithmetic`, `UInt768Limbs`) with
+    overflow-reporting `adc`/`sbb`/`mac`, `multiplyByWord`, and `multiplyFull`
+  - `FieldElement<Profile>` (`mod p`) with single-word `c` fold reduction,
+    optional Fermat `inverse() -> Self?`, `p ≡ 3 (mod 4)` `squareRoot()`, and
+    clean-room MSB-to-LSB `pow2Minus1` addition chain
+  - `Scalar<Profile>` (`mod n`) with strict parsing (`>= n` rejected), dedicated
+    digest-reduction initializer (`init(reducingBigEndianBytes:)`), 193-bit
+    complement `D = 2^384 - n` straight-line 4-round wide reduction, and
+    `bit(at:)`
+  - Split POD `CurveArithmeticParameters` (zero `String` ARC overhead on hot
+    arithmetic paths) and safe materialized `Collection` length validation in
+    `UInt384Limbs`
+  - Portable SHA-256-seeded clean-room Python Stage 1 vector generator
+    (`scripts/generate-stage1-vectors.py`) covering targeted `Scalar.reduceWide`
+    Round-3 carry / Round-4 and Callebtc `b6 == 3` boundary vectors, complete
+    384-bit one-hot scalar bit tests, direct 768-bit `multiplyFull` tests, and
+    seeded algebraic property tests
 - Stage 0 repository and engineering environment modeled on `swift-pqc` and
   hardened after dual peer review (Claude & Codex):
   - `Package.swift` (SwiftPM 5.9+, zero dependencies, zero library `resources`,

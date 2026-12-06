@@ -6,6 +6,8 @@
 /// Kept `internal` so limb representation and variable-time comparison helpers do not become
 /// frozen public ABI while Stage 1-4 arithmetic evolves.
 struct UInt384Limbs: Equatable, Hashable, Sendable {
+    static let bitWidth = 384
+
     let l0: UInt64
     let l1: UInt64
     let l2: UInt64
@@ -31,12 +33,20 @@ struct UInt384Limbs: Equatable, Hashable, Sendable {
 
     /// Parses an exact 48-byte big-endian unsigned integer into little-endian 64-bit limbs.
     init<Bytes: Collection>(bigEndianBytes bytes: Bytes) throws where Bytes.Element == UInt8 {
-        let count = bytes.count
-        guard count == CurveSpec.fieldByteCount else {
-            throw SwiftSecp384k1Error.invalidByteLength(expected: CurveSpec.fieldByteCount, actual: count)
+        var raw: [UInt8] = []
+        raw.reserveCapacity(CurveSpec.fieldByteCount)
+        for byte in bytes {
+            raw.append(byte)
+        }
+        guard raw.count == CurveSpec.fieldByteCount else {
+            throw SwiftSecp384k1Error.invalidByteLength(expected: CurveSpec.fieldByteCount, actual: raw.count)
         }
 
-        let raw = Array(bytes)
+        self.init(unchecked48BigEndianBytes: raw)
+    }
+
+    init(unchecked48BigEndianBytes raw: [UInt8]) {
+        precondition(raw.count == CurveSpec.fieldByteCount)
         self.l5 = Self.loadBigEndianUInt64(raw, offset: 0)
         self.l4 = Self.loadBigEndianUInt64(raw, offset: 8)
         self.l3 = Self.loadBigEndianUInt64(raw, offset: 16)
@@ -94,16 +104,11 @@ struct UInt384Limbs: Equatable, Hashable, Sendable {
     }
 }
 
-/// Internal limb and addition-chain parameters for a single 384-bit `j = 0` curve profile.
-struct CurveParameters: Equatable, Hashable, Sendable {
-    let upstreamRepository: String
-    let upstreamCommit: String
-    let upstreamLicense: String?
-    let curveIdentifier: String
-    let encodingProfile: String
-    let auxTag: String
-    let nonceTag: String
-    let challengeTag: String
+/// Pure value-type arithmetic and addition-chain constants for a 384-bit `j = 0` curve profile.
+///
+/// Kept free of reference-counted fields (`String`) so hot-path field, scalar, and point
+/// arithmetic avoids ARC traffic.
+struct CurveArithmeticParameters: Equatable, Hashable, Sendable {
     let a: UInt64
     let b: UInt64
     let cofactor: UInt64
@@ -118,6 +123,19 @@ struct CurveParameters: Equatable, Hashable, Sendable {
     let sqrtExponentTailBits: Int
     let inverseExponentTail: UInt32
     let inverseExponentTailBits: Int
+}
+
+/// Internal metadata and arithmetic parameters for a single 384-bit `j = 0` curve profile.
+struct CurveParameters: Equatable, Hashable, Sendable {
+    let upstreamRepository: String
+    let upstreamCommit: String
+    let upstreamLicense: String?
+    let curveIdentifier: String
+    let encodingProfile: String
+    let auxTag: String
+    let nonceTag: String
+    let challengeTag: String
+    let arithmetic: CurveArithmeticParameters
 }
 
 /// Curve-independent wire widths shared by all 384-bit `secp384k1` profiles.
@@ -189,6 +207,7 @@ public protocol Secp384k1Profile: Sendable {
 }
 
 protocol Secp384k1InternalProfile: Secp384k1Profile {
+    static var arithmetic: CurveArithmeticParameters { get }
     static var parameters: CurveParameters { get }
 }
 
@@ -201,15 +220,15 @@ extension Secp384k1InternalProfile {
     public static var auxTag: String { parameters.auxTag }
     public static var nonceTag: String { parameters.nonceTag }
     public static var challengeTag: String { parameters.challengeTag }
-    public static var a: UInt64 { parameters.a }
-    public static var b: UInt64 { parameters.b }
-    public static var cofactor: UInt64 { parameters.cofactor }
-    public static var fieldFoldConstant: UInt64 { parameters.fieldFoldConstant }
-    public static var fieldModulusBytes: [UInt8] { parameters.fieldModulus.bigEndianBytes }
-    public static var groupOrderBytes: [UInt8] { parameters.groupOrder.bigEndianBytes }
-    public static var generatorXBytes: [UInt8] { parameters.generatorX.bigEndianBytes }
-    public static var generatorYBytes: [UInt8] { parameters.generatorY.bigEndianBytes }
-    public static var generatorHasOddY: Bool { parameters.generatorY.isOdd }
+    public static var a: UInt64 { arithmetic.a }
+    public static var b: UInt64 { arithmetic.b }
+    public static var cofactor: UInt64 { arithmetic.cofactor }
+    public static var fieldFoldConstant: UInt64 { arithmetic.fieldFoldConstant }
+    public static var fieldModulusBytes: [UInt8] { arithmetic.fieldModulus.bigEndianBytes }
+    public static var groupOrderBytes: [UInt8] { arithmetic.groupOrder.bigEndianBytes }
+    public static var generatorXBytes: [UInt8] { arithmetic.generatorX.bigEndianBytes }
+    public static var generatorYBytes: [UInt8] { arithmetic.generatorY.bigEndianBytes }
+    public static var generatorHasOddY: Bool { arithmetic.generatorY.isOdd }
 }
 
 /// Profile-bound canonical 48-byte big-endian value validated to lie in `[0, p - 1]` for `Profile`.
@@ -251,15 +270,7 @@ public struct CanonicalScalarBytes<Profile: Secp384k1Profile>: Equatable, Hashab
 /// - Important: Upstream ships no `LICENSE` file at commit `b6cb651`. Clean-room Swift only; do not
 ///   vendor upstream code or redistribute upstream-generated vector files without license clearance.
 public enum RoasbeefSecp384k1: Secp384k1InternalProfile {
-    static let parameters = CurveParameters(
-        upstreamRepository: "https://github.com/Roasbeef/secp384k1",
-        upstreamCommit: "b6cb6510c1d1a0613d27fbaf805a49e9012e4cb8",
-        upstreamLicense: nil,
-        curveIdentifier: "urn:swift-secp384k1:curve:roasbeef-secp384k1-b6cb651",
-        encodingProfile: "roasbeef-secp384k1-schnorr-sha384-xonly-v0",
-        auxTag: "secp384k1/aux",
-        nonceTag: "secp384k1/nonce",
-        challengeTag: "secp384k1/challenge",
+    static let arithmetic = CurveArithmeticParameters(
         a: 0,
         b: 7,
         cofactor: 1,
@@ -310,6 +321,18 @@ public enum RoasbeefSecp384k1: Secp384k1InternalProfile {
         inverseExponentTail: 0x0295_06fd,
         inverseExponentTailBits: 28
     )
+
+    static let parameters = CurveParameters(
+        upstreamRepository: "https://github.com/Roasbeef/secp384k1",
+        upstreamCommit: "b6cb6510c1d1a0613d27fbaf805a49e9012e4cb8",
+        upstreamLicense: nil,
+        curveIdentifier: "urn:swift-secp384k1:curve:roasbeef-secp384k1-b6cb651",
+        encodingProfile: "roasbeef-secp384k1-schnorr-sha384-xonly-v0",
+        auxTag: "secp384k1/aux",
+        nonceTag: "secp384k1/nonce",
+        challengeTag: "secp384k1/challenge",
+        arithmetic: arithmetic
+    )
 }
 
 /// Experimental profile matching MIT-licensed `callebtc/secp384k1@5ec1579` (`y^2 = x^3 + 10`, `p = 2^384 - 25_454_517`).
@@ -318,15 +341,7 @@ public enum RoasbeefSecp384k1: Secp384k1InternalProfile {
 /// 25-bit Crandall constant (`< 2^26`), independently verifiable ECPP primality certificates, and
 /// `"BIP0340-384/{aux,nonce,challenge}"` domain tags. Mutually incompatible with ``RoasbeefSecp384k1``.
 public enum CallebtcSecp384k1: Secp384k1InternalProfile {
-    static let parameters = CurveParameters(
-        upstreamRepository: "https://github.com/callebtc/secp384k1",
-        upstreamCommit: "5ec157929d09afa74906572a656eaaa05d9553a0",
-        upstreamLicense: "MIT",
-        curveIdentifier: "urn:swift-secp384k1:curve:callebtc-secp384k1-5ec1579",
-        encodingProfile: "callebtc-secp384k1-bip0340-384-xonly-v0",
-        auxTag: "BIP0340-384/aux",
-        nonceTag: "BIP0340-384/nonce",
-        challengeTag: "BIP0340-384/challenge",
+    static let arithmetic = CurveArithmeticParameters(
         a: 0,
         b: 10,
         cofactor: 1,
@@ -376,5 +391,17 @@ public enum CallebtcSecp384k1: Secp384k1InternalProfile {
         sqrtExponentTailBits: 23,
         inverseExponentTail: 0x007b_9849,
         inverseExponentTailBits: 25
+    )
+
+    static let parameters = CurveParameters(
+        upstreamRepository: "https://github.com/callebtc/secp384k1",
+        upstreamCommit: "5ec157929d09afa74906572a656eaaa05d9553a0",
+        upstreamLicense: "MIT",
+        curveIdentifier: "urn:swift-secp384k1:curve:callebtc-secp384k1-5ec1579",
+        encodingProfile: "callebtc-secp384k1-bip0340-384-xonly-v0",
+        auxTag: "BIP0340-384/aux",
+        nonceTag: "BIP0340-384/nonce",
+        challengeTag: "BIP0340-384/challenge",
+        arithmetic: arithmetic
     )
 }
