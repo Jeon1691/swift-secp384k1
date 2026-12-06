@@ -45,7 +45,7 @@ for details.
 
 | Platform | Configuration | Status |
 | --- | --- | --- |
-| macOS (arm64, Swift 6.4) | SwiftPM Debug & Release, zero-Foundation linkage | Verified locally (Stage 0) |
+| macOS (arm64, Swift 6.4) | SwiftPM Debug & Release, zero-Foundation linkage | Verified locally (Stages 0–2) |
 | Linux (`swift:5.9-jammy`, Swift 5.9) | SwiftPM Debug & Release, zero-Foundation linkage | Verified in Docker & CI |
 | Linux (`swift:6.0-noble`, Swift 6.0) | SwiftPM Debug & Release, ELF hardening, libFuzzer+ASan | Verified in Docker & CI |
 | iOS Simulator (iOS 16+ target) | `xcodebuild test` | Pending simulator execution (marked supported only after actual Simulator run) |

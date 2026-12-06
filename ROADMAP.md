@@ -27,7 +27,7 @@ dual-profile `secp384k1` curve and Schnorr verifier pinned in
 - Reject external inputs `>= p` / `>= n` without silent reduction; provide an
   internal `mod n` reduction helper for SHA-384 challenge digests.
 
-## Stage 2 — Point Arithmetic & X-Only Public-Key Parsing
+## Stage 2 — Point Arithmetic & X-Only Public-Key Parsing (Completed)
 
 - Implement `a = 0` Jacobian point doubling, mixed/full addition, affine
   conversion, and reference public scalar multiplication parameterized by

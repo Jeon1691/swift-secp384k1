@@ -163,6 +163,21 @@ public enum CurveSpec: Sendable {
     public static let taggedHashPrefixByteCount = 96
 }
 
+/// Internal closed set of verified 384-bit curve profiles.
+enum CurveProfileKind: UInt8, Equatable, Hashable, Sendable {
+    case roasbeef
+    case callebtc
+}
+
+/// Opaque compile-time token sealing ``Secp384k1Profile`` arithmetic to verified built-in curves.
+///
+/// Only library-verified profiles can construct this token, preventing external unverified curves
+/// from violating field/scalar reduction invariants (`c < 2^28`, 193-bit `D = 2^384 - n`).
+public struct Secp384k1ProfileToken: Sendable {
+    let kind: CurveProfileKind
+    let arithmetic: CurveArithmeticParameters
+}
+
 /// Compile-time curve profile type isolating incompatible 384-bit `secp384k1` curve definitions.
 ///
 /// Raw 48-byte x-only encodings are ambiguous across curves (for example, `x = 4` lifts to a valid
@@ -170,6 +185,8 @@ public enum CurveSpec: Sendable {
 /// verification APIs, and canonical range checks by `Secp384k1Profile` turns cross-profile misuse
 /// into a compile-time type error.
 public protocol Secp384k1Profile: Sendable {
+    /// Opaque internal verification token binding this profile to its proven curve parameters.
+    static var profileToken: Secp384k1ProfileToken { get }
     /// Upstream behavioral reference repository URL.
     static var upstreamRepository: String { get }
     /// Exact pinned upstream commit SHA.
@@ -206,6 +223,23 @@ public protocol Secp384k1Profile: Sendable {
     static var generatorHasOddY: Bool { get }
 }
 
+extension Secp384k1Profile {
+    /// Verified pure-POD arithmetic parameters for internal field, scalar, and point operations.
+    static var arithmetic: CurveArithmeticParameters {
+        profileToken.arithmetic
+    }
+
+    /// Verified metadata and domain-separation parameters for this profile.
+    static var verifiedParameters: CurveParameters {
+        switch profileToken.kind {
+        case .roasbeef:
+            return RoasbeefSecp384k1.parameters
+        case .callebtc:
+            return CallebtcSecp384k1.parameters
+        }
+    }
+}
+
 protocol Secp384k1InternalProfile: Secp384k1Profile {
     static var arithmetic: CurveArithmeticParameters { get }
     static var parameters: CurveParameters { get }
@@ -239,11 +273,16 @@ public struct CanonicalFieldBytes<Profile: Secp384k1Profile>: Equatable, Hashabl
     /// Validates that `bytes` has length 48 and represents an integer strictly less than `Profile`'s `p`.
     public init<Bytes: Collection>(_ bytes: Bytes) throws where Bytes.Element == UInt8 {
         let parsed = try UInt384Limbs(bigEndianBytes: bytes)
-        let modulus = try UInt384Limbs(bigEndianBytes: Profile.fieldModulusBytes)
-        guard parsed.isLessThan(modulus) else {
+        guard parsed.isLessThan(Profile.arithmetic.fieldModulus) else {
             throw SwiftSecp384k1Error.fieldElementOutOfRange
         }
         self.bytes = parsed.bigEndianBytes
+    }
+
+    init(uncheckedCanonicalBytes bytes: [UInt8]) {
+        precondition(bytes.count == CurveSpec.fieldByteCount)
+        assert(UInt384Limbs(unchecked48BigEndianBytes: bytes).isLessThan(Profile.arithmetic.fieldModulus))
+        self.bytes = bytes
     }
 }
 
@@ -255,8 +294,7 @@ public struct CanonicalScalarBytes<Profile: Secp384k1Profile>: Equatable, Hashab
     /// Validates that `bytes` has length 48 and represents an integer strictly less than `Profile`'s `n`.
     public init<Bytes: Collection>(_ bytes: Bytes) throws where Bytes.Element == UInt8 {
         let parsed = try UInt384Limbs(bigEndianBytes: bytes)
-        let order = try UInt384Limbs(bigEndianBytes: Profile.groupOrderBytes)
-        guard parsed.isLessThan(order) else {
+        guard parsed.isLessThan(Profile.arithmetic.groupOrder) else {
             throw SwiftSecp384k1Error.scalarOutOfRange
         }
         self.bytes = parsed.bigEndianBytes
@@ -333,6 +371,8 @@ public enum RoasbeefSecp384k1: Secp384k1InternalProfile {
         challengeTag: "secp384k1/challenge",
         arithmetic: arithmetic
     )
+
+    public static let profileToken = Secp384k1ProfileToken(kind: .roasbeef, arithmetic: arithmetic)
 }
 
 /// Experimental profile matching MIT-licensed `callebtc/secp384k1@5ec1579` (`y^2 = x^3 + 10`, `p = 2^384 - 25_454_517`).
@@ -404,4 +444,6 @@ public enum CallebtcSecp384k1: Secp384k1InternalProfile {
         challengeTag: "BIP0340-384/challenge",
         arithmetic: arithmetic
     )
+
+    public static let profileToken = Secp384k1ProfileToken(kind: .callebtc, arithmetic: arithmetic)
 }

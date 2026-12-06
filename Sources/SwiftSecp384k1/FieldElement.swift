@@ -8,7 +8,7 @@
 /// `Scalar<Profile>`'s 193-bit complement reduction.
 ///
 /// - Note: Stages 1-3 target public verification inputs only (not constant-time for secret data).
-struct FieldElement<Profile: Secp384k1InternalProfile>: Equatable, Hashable, Sendable {
+struct FieldElement<Profile: Secp384k1Profile>: Equatable, Hashable, Sendable {
     let limbs: UInt384Limbs
 
     /// Additive identity `0 mod p`.

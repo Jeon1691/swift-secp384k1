@@ -5,6 +5,27 @@ All notable changes to `SwiftSecp384k1` are documented in this file.
 ## [Unreleased]
 
 ### Added
+- Stage 2 `a = 0` elliptic curve point arithmetic and compile-time isolated
+  x-only public-key parsing:
+  - Sealed `Secp384k1ProfileToken` binding `Secp384k1Profile` conformances to
+    verified built-in curve parameters without runtime existential overhead
+  - `AffinePoint<Profile>` enforcing the Biehl–Meyer–Müller invalid-curve
+    invariant (`y² = x³ + b mod p`) on every ingress, with even-`y` `liftX`
+    normalization (`lift_x(1) == -G` on `RoasbeefSecp384k1` vs `lift_x(Gx) == G`
+    on `CallebtcSecp384k1`)
+  - `JacobianPoint<Profile>` with unified `isInfinity == z.isZero` state,
+    inversion-free projective equality, `a = 0` doubling, mixed & full addition,
+    inversion-free `hasAffineX` pre-check, verified `toAffine() -> AffinePoint?`,
+    and reference public scalar multiplication
+  - Public `XOnlyPublicKey<Profile>` (`rawRepresentation`, `xCoordinate`,
+    `Equatable`, `Hashable`, `Sendable`) rejecting wrong lengths, lying
+    `Collection` counts, `>= p` out-of-range inputs, and off-curve x-coordinates
+  - Clean-room Python Stage 2 vector generator
+    (`scripts/generate-stage2-vectors.py`) with `lift_x`, doubling, addition,
+    `[k]G`, `[k]P`, and pre-Stage-3 Schnorr linear combination vectors, plus
+    exhaustive 441-pair small-multiples group-law tests, pure-Swift `[n]G = ∞`
+    / `[n]P₄ = ∞` order checks, BMM invalid-curve tests, updated Consumer smoke
+    app, and `libFuzzer + ASan` coverage for `XOnlyPublicKey<Profile>`
 - Stage 1 canonical field & scalar arithmetic hardened after dual peer review
   (Claude & Codex):
   - Pure Swift stdlib 6-limb arithmetic (`LimbArithmetic`, `UInt768Limbs`) with

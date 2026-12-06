@@ -3,9 +3,9 @@
 
 import SwiftSecp384k1
 
-// Stage 0 libFuzzer entry point exercising profile-bound canonical field and scalar validation
-// for both RoasbeefSecp384k1 and CallebtcSecp384k1 without crashing or trapping.
-// Stages 2-3 will extend selector dispatch to XOnlyPublicKey<Profile> and Schnorr<Profile>.verify.
+// Stage 2 libFuzzer entry point exercising profile-bound canonical field/scalar validation and
+// XOnlyPublicKey<Profile> lifting for both RoasbeefSecp384k1 and CallebtcSecp384k1 without crashing or trapping.
+// Stage 3 will extend selector dispatch to Schnorr<Profile>.verify.
 @_cdecl("LLVMFuzzerTestOneInput")
 public func fuzzOneInput(_ start: UnsafePointer<UInt8>, _ count: Int) -> CInt {
     guard count > 0 else {
@@ -35,8 +35,9 @@ public func fuzzOneInput(_ start: UnsafePointer<UInt8>, _ count: Int) -> CInt {
     case 4, 5:
         let head = Array(payload.prefix(CurveSpec.publicKeyByteCount))
         let tail = Array(payload.dropFirst(head.count).prefix(CurveSpec.scalarByteCount))
-        if let field = try? CanonicalFieldBytes<RoasbeefSecp384k1>(head) {
-            precondition(field.bytes.count == CurveSpec.fieldByteCount)
+        if let key = try? XOnlyPublicKey<RoasbeefSecp384k1>(rawRepresentation: head) {
+            precondition(key.rawRepresentation == head, "Roasbeef XOnlyPublicKey round-trip mismatch")
+            precondition(key.xCoordinate.bytes == head, "Roasbeef XOnlyPublicKey xCoordinate mismatch")
         }
         if let scalar = try? CanonicalScalarBytes<RoasbeefSecp384k1>(tail) {
             precondition(scalar.bytes.count == CurveSpec.scalarByteCount)
@@ -44,8 +45,9 @@ public func fuzzOneInput(_ start: UnsafePointer<UInt8>, _ count: Int) -> CInt {
     default:
         let head = Array(payload.prefix(CurveSpec.publicKeyByteCount))
         let tail = Array(payload.dropFirst(head.count).prefix(CurveSpec.scalarByteCount))
-        if let field = try? CanonicalFieldBytes<CallebtcSecp384k1>(head) {
-            precondition(field.bytes.count == CurveSpec.fieldByteCount)
+        if let key = try? XOnlyPublicKey<CallebtcSecp384k1>(rawRepresentation: head) {
+            precondition(key.rawRepresentation == head, "Callebtc XOnlyPublicKey round-trip mismatch")
+            precondition(key.xCoordinate.bytes == head, "Callebtc XOnlyPublicKey xCoordinate mismatch")
         }
         if let scalar = try? CanonicalScalarBytes<CallebtcSecp384k1>(tail) {
             precondition(scalar.bytes.count == CurveSpec.scalarByteCount)

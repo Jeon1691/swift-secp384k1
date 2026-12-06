@@ -9,7 +9,7 @@
 ///
 /// - Note: Stages 1-3 target public verification inputs only (not constant-time for secret data).
 ///   `Hashable` is intentionally omitted to avoid leaking scalars into hash tables.
-struct Scalar<Profile: Secp384k1InternalProfile>: Equatable, Sendable {
+struct Scalar<Profile: Secp384k1Profile>: Equatable, Sendable {
     let limbs: UInt384Limbs
 
     /// Additive identity `0 mod n`.
