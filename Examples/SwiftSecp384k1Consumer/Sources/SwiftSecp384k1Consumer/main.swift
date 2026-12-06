@@ -5,6 +5,20 @@ import SwiftSecp384k1
 
 @main
 struct SwiftSecp384k1Consumer {
+    private static func decodeHex(_ hex: String) -> [UInt8] {
+        let chars = Array(hex)
+        precondition(chars.count % 2 == 0)
+        var out: [UInt8] = []
+        out.reserveCapacity(chars.count / 2)
+        var index = 0
+        while index < chars.count {
+            let pair = String(chars[index..<(index + 2)])
+            out.append(UInt8(pair, radix: 16)!)
+            index += 2
+        }
+        return out
+    }
+
     static func main() throws {
         let roasbeefGx = try CanonicalFieldBytes<RoasbeefSecp384k1>(RoasbeefSecp384k1.generatorXBytes)
         precondition(roasbeefGx.bytes == RoasbeefSecp384k1.generatorXBytes, "Roasbeef Gx mismatch")
@@ -16,10 +30,7 @@ struct SwiftSecp384k1Consumer {
 
         // Verify x-only public-key lifting and compile-time profile isolation end-to-end.
         let roasbeefGenKey = try XOnlyPublicKey<RoasbeefSecp384k1>(xCoordinate: roasbeefGx)
-        precondition(roasbeefGenKey.rawRepresentation == RoasbeefSecp384k1.generatorXBytes)
-
         let callebtcGenKey = try XOnlyPublicKey<CallebtcSecp384k1>(xCoordinate: callebtcGx)
-        precondition(callebtcGenKey.rawRepresentation == CallebtcSecp384k1.generatorXBytes)
 
         var xEquals4 = [UInt8](repeating: 0, count: CurveSpec.publicKeyByteCount)
         xEquals4[CurveSpec.publicKeyByteCount - 1] = 4
@@ -28,8 +39,28 @@ struct SwiftSecp384k1Consumer {
         precondition(roasbeefX4.rawRepresentation == xEquals4)
         precondition(callebtcX4.rawRepresentation == xEquals4)
 
+        // End-to-end Stage 3 Schnorr verification for both profiles (synthetic d=1, msg="abc" clean-room vectors).
+        let msgABC = Array("abc".utf8)
+        let roasbeefSigBytes = decodeHex(
+            "5962f9a248b438b80dbed3dea65ee234f1b3f775006dd8ceaaceab3aa0fbeb18"
+                + "44d7f7362d64e0f4b628804cdf5a3b6a1b12f2208d9e8a56b3007d74865aaffa"
+                + "88626e19bf240919faf2a0d1a46d9567bfcf15da948d79915e3a255177c8a73e"
+        )
+        let roasbeefSig = try SchnorrSignature<RoasbeefSecp384k1>(rawRepresentation: roasbeefSigBytes)
+        precondition(Schnorr<RoasbeefSecp384k1>.verify(roasbeefSig, for: msgABC, publicKey: roasbeefGenKey))
+        precondition(!Schnorr<RoasbeefSecp384k1>.verify(roasbeefSig, for: [UInt8](), publicKey: roasbeefGenKey))
+
+        let callebtcSigBytes = decodeHex(
+            "038822bc1447eef59ba961e77c6d284e0c149e65f4665f09d7594a1e0ac3f836"
+                + "9e2945d3ee9049b83b393b945948abbb9c24c49d4ccec8f5025bbf170305d045"
+                + "872db0cb85982009b294a61b4bfa17942a9161be008972809b7ff861baf76eb9"
+        )
+        let callebtcSig = try SchnorrSignature<CallebtcSecp384k1>(rawRepresentation: callebtcSigBytes)
+        precondition(Schnorr<CallebtcSecp384k1>.verify(callebtcSig, for: msgABC, publicKey: callebtcGenKey))
+        precondition(!Schnorr<CallebtcSecp384k1>.verify(callebtcSig, for: [UInt8](), publicKey: callebtcGenKey))
+
         print(
-            "SwiftSecp384k1Consumer: verified compile-time profiles and XOnlyPublicKey "
+            "SwiftSecp384k1Consumer: verified compile-time profiles, XOnlyPublicKey, and Schnorr "
                 + "(\(RoasbeefSecp384k1.curveIdentifier), \(CallebtcSecp384k1.curveIdentifier))."
         )
     }

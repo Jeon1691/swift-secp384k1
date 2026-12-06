@@ -379,6 +379,13 @@ public struct CanonicalScalarBytes<Profile: Secp384k1Profile>: Equatable, Hashab
         }
         self.bytes = parsed.bigEndianBytes
     }
+
+    init(uncheckedCanonicalBytes bytes: [UInt8]) {
+        precondition(Profile.verifiedKind != nil)
+        precondition(bytes.count == CurveSpec.scalarByteCount)
+        assert(UInt384Limbs(unchecked48BigEndianBytes: bytes).isLessThan(Profile.arithmetic.groupOrder))
+        self.bytes = bytes
+    }
 }
 
 /// Experimental profile matching `Roasbeef/secp384k1@b6cb651` (`y^2 = x^3 + 7`, `p = 2^384 - 225_114_369`).

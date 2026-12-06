@@ -5,6 +5,30 @@ All notable changes to `SwiftSecp384k1` are documented in this file.
 ## [Unreleased]
 
 ### Added
+- Stage 3 pure-Swift FIPS 180-4 SHA-384 and experimental dual-profile Schnorr
+  signature verification:
+  - Internal pure-Swift stdlib `SHA384` with 128-byte block streaming, exact
+    128-bit big-endian bit-length encoding, and zero-compression 96-byte
+    BIP-340-style tag prefix preload (`SHA384(tag) || SHA384(tag)`)
+  - Public compile-time profile-isolated `SchnorrSignature<Profile>` (strict
+    96-byte `r || s`, `r < p`, `s < n` with `s == 0` allowed at parse, bounded
+    `O(1)` decoding) and `Schnorr<Profile>.verify` (arbitrary-length messages
+    including empty, `e = h mod n` reduction, 1-bit Shamir `[s]G + [-e]P`
+    double-scalar multiplication, `R != ∞`, early Jacobian `X == r·Z²` check,
+    and affine even-`R.y` requirement)
+  - Clean-room Python Stage 3 vector generator
+    (`scripts/generate-stage3-vectors.py` with `--check` replay) producing NIST
+    & 111/112/127/128B SHA-384 vectors (`stage3-sha384.json`) and dual-profile
+    valid + adversarial Schnorr vectors (`stage3-roasbeef.json`,
+    `stage3-callebtc.json`, including `d = 1` generator parity, odd-`R.y`
+    forgery, `R = ∞`, `s = 0`, out-of-range, and cross-profile/wrong-tag cases)
+  - External black-box three-way cross-validation: 34/34 vectors + 5/5 fresh
+    signatures against Go `Roasbeef/secp384k1@b6cb651`, and 34/34 vectors + 5/5
+    fresh signatures against MIT C `callebtc/secp384k1@5ec1579`
+  - Expanded `SwiftSecp384k1Consumer` (verifying both profiles' Schnorr
+    signatures with zero `Foundation` linkage), `FuzzTarget.swift` + valid
+    Schnorr seeds (`11`–`14`), and verified real **iOS Simulator** execution via
+    `xcodebuild test` (`iPhone 17`, `iphonesimulator27.2`, 24/24 tests passing)
 - Stage 2 `a = 0` elliptic curve point arithmetic and compile-time isolated
   x-only public-key parsing (hardened after dual peer review by Claude & Codex):
   - Exact metatype-identity profile dispatch (`RoasbeefSecp384k1` /

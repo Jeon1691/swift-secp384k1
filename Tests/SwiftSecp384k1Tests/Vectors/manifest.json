@@ -39,6 +39,24 @@
       "source": "in-repo-clean-room-python:scripts/generate-stage2-vectors.py",
       "seed": "swift-secp384k1:stage2:callebtc:v1",
       "sha256": "67c148445a344a70e95b303c990768cdfb0e3a2cd81a747b13a44ec78ad9f867"
+    },
+    "stage3-sha384.json": {
+      "profile": "sha384-common",
+      "source": "in-repo-clean-room-python:scripts/generate-stage3-vectors.py",
+      "seed": "swift-secp384k1:stage3:sha384:v1",
+      "sha256": "df26227e1b100ee78f0b9fbacdbbe41ec6fd5e33fe6c9afb8ec5ba2f06a860d1"
+    },
+    "stage3-roasbeef.json": {
+      "profile": "roasbeef",
+      "source": "in-repo-clean-room-python:scripts/generate-stage3-vectors.py",
+      "seed": "swift-secp384k1:stage3:roasbeef:v1",
+      "sha256": "391cb3d6868d4130ecceab3a952f6a17d5d4960d55181ad40e3379412d270d4a"
+    },
+    "stage3-callebtc.json": {
+      "profile": "callebtc",
+      "source": "in-repo-clean-room-python:scripts/generate-stage3-vectors.py",
+      "seed": "swift-secp384k1:stage3:callebtc:v1",
+      "sha256": "78bed2cd461cccdffa5b53d756751a386a6e0f9e89eefa3adb67f4895336a4de"
     }
   }
 }

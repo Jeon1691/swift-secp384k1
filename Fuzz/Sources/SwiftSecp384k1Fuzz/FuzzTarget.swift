@@ -3,17 +3,16 @@
 
 import SwiftSecp384k1
 
-// Stage 2 libFuzzer entry point exercising profile-bound canonical field/scalar validation and
-// XOnlyPublicKey<Profile> lifting (including full untruncated payloads) for both RoasbeefSecp384k1
-// and CallebtcSecp384k1 without crashing or trapping.
-// Stage 3 will extend selector dispatch to Schnorr<Profile>.verify.
+// Stage 3 libFuzzer entry point exercising profile-bound canonical field/scalar validation,
+// XOnlyPublicKey<Profile> lifting, SchnorrSignature<Profile> parsing, and full
+// Schnorr<Profile>.verify for both RoasbeefSecp384k1 and CallebtcSecp384k1 without crashing or trapping.
 @_cdecl("LLVMFuzzerTestOneInput")
 public func fuzzOneInput(_ start: UnsafePointer<UInt8>, _ count: Int) -> CInt {
     guard count > 0 else {
         return 0
     }
     let buffer = UnsafeBufferPointer(start: start, count: count)
-    let selector = buffer[0] & 0x07
+    let selector = buffer[0] & 0x0f
     let payload = Array(buffer.dropFirst())
 
     switch selector {
@@ -34,7 +33,7 @@ public func fuzzOneInput(_ start: UnsafePointer<UInt8>, _ count: Int) -> CInt {
             precondition(valid.bytes == payload, "Callebtc canonical scalar bytes round-trip mismatch")
         }
     case 4:
-        // Full untruncated payload to exercise oversized/undersized XOnlyPublicKey rejection + agreement.
+        // Full untruncated payload for Roasbeef XOnlyPublicKey.
         if let key = try? XOnlyPublicKey<RoasbeefSecp384k1>(rawRepresentation: payload) {
             precondition(payload.count == CurveSpec.publicKeyByteCount)
             precondition(key.rawRepresentation == payload)
@@ -52,22 +51,44 @@ public func fuzzOneInput(_ start: UnsafePointer<UInt8>, _ count: Int) -> CInt {
             precondition(fromCanonical == key)
         }
     case 6:
-        let head = Array(payload.prefix(CurveSpec.publicKeyByteCount))
-        let tail = Array(payload.dropFirst(head.count).prefix(CurveSpec.scalarByteCount))
-        if let key = try? XOnlyPublicKey<RoasbeefSecp384k1>(rawRepresentation: head) {
-            precondition(key.rawRepresentation == head)
+        // Full untruncated payload for Roasbeef SchnorrSignature parsing.
+        if let sig = try? SchnorrSignature<RoasbeefSecp384k1>(rawRepresentation: payload) {
+            precondition(payload.count == CurveSpec.signatureByteCount)
+            precondition(sig.rawRepresentation == payload)
         }
-        if let scalar = try? CanonicalScalarBytes<RoasbeefSecp384k1>(tail) {
-            precondition(scalar.bytes.count == CurveSpec.scalarByteCount)
+    case 7:
+        // Full untruncated payload for Callebtc SchnorrSignature parsing.
+        if let sig = try? SchnorrSignature<CallebtcSecp384k1>(rawRepresentation: payload) {
+            precondition(payload.count == CurveSpec.signatureByteCount)
+            precondition(sig.rawRepresentation == payload)
+        }
+    case 8, 9, 10, 11:
+        // End-to-end Roasbeef Schnorr verification: pubkey(48) || signature(96) || arbitrary message.
+        let pkEnd = min(payload.count, CurveSpec.publicKeyByteCount)
+        let sigEnd = min(payload.count, pkEnd + CurveSpec.signatureByteCount)
+        let pk = payload[0..<pkEnd]
+        let sig = payload[pkEnd..<sigEnd]
+        let msg = payload[sigEnd..<payload.count]
+        let okOneShot = Schnorr<RoasbeefSecp384k1>.verify(signature: sig, for: msg, publicKeyBytes: pk)
+        if let parsedKey = try? XOnlyPublicKey<RoasbeefSecp384k1>(rawRepresentation: pk) {
+            let okParsed = Schnorr<RoasbeefSecp384k1>.verify(signature: sig, for: msg, publicKey: parsedKey)
+            precondition(okOneShot == okParsed)
+        } else {
+            precondition(!okOneShot)
         }
     default:
-        let head = Array(payload.prefix(CurveSpec.publicKeyByteCount))
-        let tail = Array(payload.dropFirst(head.count).prefix(CurveSpec.scalarByteCount))
-        if let key = try? XOnlyPublicKey<CallebtcSecp384k1>(rawRepresentation: head) {
-            precondition(key.rawRepresentation == head)
-        }
-        if let scalar = try? CanonicalScalarBytes<CallebtcSecp384k1>(tail) {
-            precondition(scalar.bytes.count == CurveSpec.scalarByteCount)
+        // End-to-end Callebtc Schnorr verification: pubkey(48) || signature(96) || arbitrary message.
+        let pkEnd = min(payload.count, CurveSpec.publicKeyByteCount)
+        let sigEnd = min(payload.count, pkEnd + CurveSpec.signatureByteCount)
+        let pk = payload[0..<pkEnd]
+        let sig = payload[pkEnd..<sigEnd]
+        let msg = payload[sigEnd..<payload.count]
+        let okOneShot = Schnorr<CallebtcSecp384k1>.verify(signature: sig, for: msg, publicKeyBytes: pk)
+        if let parsedKey = try? XOnlyPublicKey<CallebtcSecp384k1>(rawRepresentation: pk) {
+            let okParsed = Schnorr<CallebtcSecp384k1>.verify(signature: sig, for: msg, publicKey: parsedKey)
+            precondition(okOneShot == okParsed)
+        } else {
+            precondition(!okOneShot)
         }
     }
 

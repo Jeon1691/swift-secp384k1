@@ -39,7 +39,7 @@ dual-profile `secp384k1` curve and Schnorr verifier pinned in
   `lift_x(Gx) == G` (`CallebtcSecp384k1`), `x = 4` cross-curve type isolation,
   and small prime-order subgroup exhaustive checks.
 
-## Stage 3 — Internal Pure-Swift SHA-384 & Experimental Schnorr Verification
+## Stage 3 — Internal Pure-Swift SHA-384 & Experimental Schnorr Verification (Completed)
 
 - Implement FIPS 180-4 SHA-384 with 96-byte tag prefix preload (`buf[0..<96]`,
   `byteCount = 96`) and verify NIST SHA-384 vectors (including 111/112/127/128B

@@ -327,4 +327,39 @@ struct JacobianPoint<Profile: Secp384k1Profile>: Equatable, Sendable {
     static func scalarMultiplyGenerator(_ scalar: Scalar<Profile>) -> Self {
         scalarMultiply(scalar, AffinePoint<Profile>.generator)
     }
+
+    /// Reference 1-bit Shamir joint double-and-add computing `[generatorScalar]G + [pointScalar]point`.
+    ///
+    /// Handles `generatorScalar == 0`, `pointScalar == 0`, `point == G`, `point == -G` (`G + P == infinity`),
+    /// and results equal to infinity cleanly without exceptions.
+    static func linearCombinationGeneratorAndPoint(
+        generatorScalar: Scalar<Profile>,
+        pointScalar: Scalar<Profile>,
+        point: AffinePoint<Profile>
+    ) -> Self {
+        if generatorScalar.isZero {
+            return scalarMultiply(pointScalar, point)
+        }
+        if pointScalar.isZero {
+            return scalarMultiplyGenerator(generatorScalar)
+        }
+        let generator = AffinePoint<Profile>.generator
+        let combined = generator.jacobian.adding(point)
+        var acc = Self.infinity
+        for bitIndex in stride(from: UInt384Limbs.bitWidth - 1, through: 0, by: -1) {
+            if !acc.isInfinity {
+                acc = acc.doubled()
+            }
+            let sBit = generatorScalar.bit(at: bitIndex)
+            let uBit = pointScalar.bit(at: bitIndex)
+            if sBit && uBit {
+                acc = acc.adding(combined)
+            } else if sBit {
+                acc = acc.adding(generator)
+            } else if uBit {
+                acc = acc.adding(point)
+            }
+        }
+        return acc
+    }
 }

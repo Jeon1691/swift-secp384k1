@@ -1,0 +1,150 @@
+// Copyright the SwiftSecp384k1 contributors.
+// SPDX-License-Identifier: MIT
+
+/// Validated 96-byte experimental Schnorr signature (`R.x || s`) bound at compile time to `Profile`.
+///
+/// Enforces canonical wire bounds at construction:
+/// - exact 96-byte length (`48`-byte `R.x` followed by `48`-byte `s`)
+/// - `0 <= r < p` (`fieldElementOutOfRange` otherwise)
+/// - `0 <= s < n` (`scalarOutOfRange` otherwise; `s == 0` is permitted at parse per BIP-340 / both references)
+///
+/// - Important: `SchnorrSignature<RoasbeefSecp384k1>` and `SchnorrSignature<CallebtcSecp384k1>` are
+///   statically distinct types and cannot be mixed across curve profiles.
+public struct SchnorrSignature<Profile: Secp384k1Profile>: Equatable, Hashable, Sendable {
+    let r: FieldElement<Profile>
+    let rBytes: [UInt8]
+    let s: Scalar<Profile>
+
+    /// Parses and range-validates a 96-byte big-endian Schnorr signature (`r || s`) for `Profile`.
+    ///
+    /// - Throws:
+    ///   - ``SwiftSecp384k1Error/unsupportedProfile`` if `Profile` is not a library-verified built-in profile.
+    ///   - ``SwiftSecp384k1Error/invalidByteLength(expected:actual:)`` if `bytes` does not yield 96 bytes.
+    ///   - ``SwiftSecp384k1Error/fieldElementOutOfRange`` if `int_be(bytes[0..<48]) >= p`.
+    ///   - ``SwiftSecp384k1Error/scalarOutOfRange`` if `int_be(bytes[48..<96]) >= n`.
+    public init<Bytes: Collection>(rawRepresentation bytes: Bytes) throws where Bytes.Element == UInt8 {
+        guard Profile.verifiedKind != nil else {
+            throw SwiftSecp384k1Error.unsupportedProfile
+        }
+        let raw = try FixedWidthByteReader.readExact(bytes, expected: CurveSpec.signatureByteCount)
+        let rSlice = raw[0..<CurveSpec.fieldByteCount]
+        let sSlice = raw[CurveSpec.fieldByteCount..<CurveSpec.signatureByteCount]
+        let parsedR = try FieldElement<Profile>(bigEndianBytes: rSlice)
+        let parsedS = try Scalar<Profile>(bigEndianBytes: sSlice)
+        self.r = parsedR
+        self.rBytes = Array(rSlice)
+        self.s = parsedS
+    }
+
+    /// Canonical 96-byte big-endian signature encoding (`R.x || s`).
+    public var rawRepresentation: [UInt8] {
+        var out = [UInt8]()
+        out.reserveCapacity(CurveSpec.signatureByteCount)
+        out.append(contentsOf: rBytes)
+        out.append(contentsOf: s.bigEndianBytes)
+        return out
+    }
+
+    /// Profile-bound canonical `R.x` field coordinate (`[0, p - 1]`).
+    public var rCoordinate: CanonicalFieldBytes<Profile> {
+        CanonicalFieldBytes(uncheckedCanonicalBytes: rBytes)
+    }
+
+    /// Profile-bound canonical `s` scalar (`[0, n - 1]`).
+    public var sScalar: CanonicalScalarBytes<Profile> {
+        CanonicalScalarBytes(uncheckedCanonicalBytes: s.bigEndianBytes)
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.r == rhs.r && lhs.s == rhs.s
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(rBytes)
+        hasher.combine(s.bigEndianBytes)
+    }
+}
+
+/// Experimental BIP-340-style 384-bit x-only Schnorr signature verifier parameterized by ``Secp384k1Profile``.
+///
+/// Verification rules shared by both ``RoasbeefSecp384k1`` (`secp384k1/challenge`) and
+/// ``CallebtcSecp384k1`` (`BIP0340-384/challenge`):
+/// 1. Arbitrary-length messages (including empty `[]`).
+/// 2. Signature is 96 bytes (`r || s`) with strict `r < p` and `s < n` (`s == 0` permitted at parse).
+/// 3. Challenge `e = int_be(SHA384(prefix96 || r || P.x || msg)) mod n` (reduced modulo `n`).
+/// 4. Compute `R = [s]G + [-e mod n]P`, reject if `R` is infinity (`R.Z == 0`), and accept iff
+///    affine `R.x == r` and affine `R.y` is **even**.
+///
+/// - Warning: Experimental, non-standard, not post-quantum. Initial release supports public
+///   verification only (no signing or private-key APIs).
+public enum Schnorr<Profile: Secp384k1Profile>: Sendable {
+    /// Verifies a parsed ``SchnorrSignature`` over an arbitrary-length `message` under `publicKey`.
+    public static func verify<Message: Collection>(
+        _ signature: SchnorrSignature<Profile>,
+        for message: Message,
+        publicKey: XOnlyPublicKey<Profile>
+    ) -> Bool where Message.Element == UInt8 {
+        guard let kind = Profile.verifiedKind else {
+            return false
+        }
+
+        // Compute e = TaggedHash384(Profile.challengeTag, r || P.x || message) mod n.
+        var hasher = SHA384.forChallengeTag(kind)
+        hasher.update(signature.rBytes)
+        hasher.update(publicKey.rawRepresentation)
+        hasher.update(message)
+        let digest = hasher.finalize()
+        let challenge = Scalar<Profile>(reducing48BigEndianBytes: digest)
+
+        // Compute R = [s]G + [-e mod n]P.
+        let rPoint = JacobianPoint<Profile>.linearCombinationGeneratorAndPoint(
+            generatorScalar: signature.s,
+            pointScalar: challenge.negated(),
+            point: publicKey.point
+        )
+
+        // Reject point at infinity (R.Z == 0) and early-reject wrong R.x before modular inversion.
+        guard !rPoint.isInfinity, rPoint.hasAffineX(signature.r) else {
+            return false
+        }
+
+        guard let affineR = rPoint.toAffine() else {
+            return false
+        }
+        return affineR.hasEvenY && affineR.x == signature.r
+    }
+
+    /// Verifies a raw 96-byte signature over `message` under a validated ``XOnlyPublicKey``.
+    ///
+    /// Returns `false` if `Profile` is unsupported, `signature` is malformed or out of range,
+    /// or the Schnorr verification equation fails.
+    public static func verify<SignatureBytes: Collection, Message: Collection>(
+        signature: SignatureBytes,
+        for message: Message,
+        publicKey: XOnlyPublicKey<Profile>
+    ) -> Bool where SignatureBytes.Element == UInt8, Message.Element == UInt8 {
+        guard let parsed = try? SchnorrSignature<Profile>(rawRepresentation: signature) else {
+            return false
+        }
+        return verify(parsed, for: message, publicKey: publicKey)
+    }
+
+    /// One-shot verification from raw 96-byte `signature` and raw 48-byte x-only `publicKeyBytes`.
+    ///
+    /// Returns `false` if `Profile` is unsupported, either byte buffer is malformed/out-of-range/off-curve,
+    /// or the Schnorr verification equation fails.
+    public static func verify<SignatureBytes: Collection, Message: Collection, PublicKeyBytes: Collection>(
+        signature: SignatureBytes,
+        for message: Message,
+        publicKeyBytes: PublicKeyBytes
+    ) -> Bool
+    where SignatureBytes.Element == UInt8, Message.Element == UInt8, PublicKeyBytes.Element == UInt8 {
+        guard
+            let parsedKey = try? XOnlyPublicKey<Profile>(rawRepresentation: publicKeyBytes),
+            let parsedSignature = try? SchnorrSignature<Profile>(rawRepresentation: signature)
+        else {
+            return false
+        }
+        return verify(parsedSignature, for: message, publicKey: parsedKey)
+    }
+}

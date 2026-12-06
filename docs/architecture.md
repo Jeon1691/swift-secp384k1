@@ -20,12 +20,15 @@ flowchart LR
 
 | Path | Visibility / Role | Trust Boundary & Invariants |
 | --- | --- | --- |
-| `Sources/SwiftSecp384k1/CurveSpec.swift` | `public` profile types + `internal` limbs | Compile-time `Secp384k1Profile` (`CallebtcSecp384k1`, `RoasbeefSecp384k1`), byte-only public constants, profile-bound `CanonicalFieldBytes<P>` / `CanonicalScalarBytes<P>`, `internal` `UInt384Limbs` & `CurveParameters`. Zero module imports. |
-| `Sources/SwiftSecp384k1/SwiftSecp384k1Error.swift` | `public` error type | Typed `Sendable` / `Equatable` errors for length, range, and curve-membership validation. |
-| `Sources/SwiftSecp384k1/` (Stages 1–3) | `internal` math + `public` verifier API | Profile-parameterized `FieldElement`, `Scalar`, `Point`, internal `SHA384`, `XOnlyPublicKey<P>`, and `Schnorr<P>`. Rejects untrusted inputs `>= p` / `>= n` without silent reduction. |
-| `Tests/SwiftSecp384k1Tests/` | Test target only | Stage 0 dual-profile tests plus Stages 1–3 math, NIST SHA-384, clean-room Python / MIT C cross-validation vectors, and boundary tests. |
-| `Fuzz/` | Standalone fuzz package | Independent SwiftPM manifest + `FuzzTarget.swift` (`LLVMFuzzerTestOneInput`, `-sanitize=fuzzer,address`); adds zero targets or dependencies to root `Package.swift`. |
-| `Examples/SwiftSecp384k1Consumer/` | Standalone consumer smoke package | Verifies clean SwiftPM product import, directory-name-independent resolution, execution, and zero `Foundation` linkage (`otool -L` / `ldd`). |
+| `Sources/SwiftSecp384k1/CurveSpec.swift` | `public` profiles + `internal` limbs | Compile-time `Secp384k1Profile` (`CallebtcSecp384k1`, `RoasbeefSecp384k1`) dispatched strictly by exact metatype identity, bounded `O(1)` `FixedWidthByteReader`, profile-bound `CanonicalFieldBytes<P>` / `CanonicalScalarBytes<P>`, POD `CurveArithmeticParameters`, `internal` `UInt384Limbs`. Zero module imports. |
+| `Sources/SwiftSecp384k1/SwiftSecp384k1Error.swift` | `public` error type | Typed `Sendable` / `Equatable` errors for length, range, curve-membership, and unsupported-profile validation. |
+| `Sources/SwiftSecp384k1/LimbArithmetic.swift` | `internal` limb math | 6×64-bit `adc`/`sbb`/`mac`, `multiplyByWord`, `multiplyFull` (`UInt768Limbs`), public-input `conditionalSelect`. |
+| `Sources/SwiftSecp384k1/FieldElement.swift` & `Scalar.swift` | `internal` modular math | Canonical `[0, p - 1]` (`c` fold, optional `inverse() -> Self?`, `squareRoot()`) and `[0, n - 1]` (193-bit `D` fold, strict vs explicit digest reduction). |
+| `Sources/SwiftSecp384k1/Point.swift` & `XOnlyPublicKey.swift` | `internal` curve ops + `public` key | `a = 0` Jacobian/Affine arithmetic (`dbl-2009-l`, `add-1998-cmo-2`, Shamir `[s]G + [u]P`), BMM invalid-curve enforcement, and `XOnlyPublicKey<Profile>` with even-`y` `lift_x`. |
+| `Sources/SwiftSecp384k1/SHA384.swift` & `Schnorr.swift` | `internal` SHA-384 + `public` verifier | Pure-Swift FIPS 180-4 SHA-384 (128-bit length, 96B tag prefix preload), `SchnorrSignature<Profile>`, and `Schnorr<Profile>.verify`. |
+| `Tests/SwiftSecp384k1Tests/` | Test target only | Stage 0–3 dual-profile tests, NIST SHA-384 vectors, clean-room Python `--check` replayable fixtures, and boundary/adversarial tests. |
+| `Fuzz/` | Standalone fuzz package | Independent SwiftPM manifest + `FuzzTarget.swift` (`LLVMFuzzerTestOneInput`, `-sanitize=fuzzer,address`) covering canonical parsing, `XOnlyPublicKey`, `SchnorrSignature`, and `Schnorr.verify`. |
+| `Examples/SwiftSecp384k1Consumer/` | Standalone consumer smoke package | Verifies clean SwiftPM product import, directory-name-independent resolution, end-to-end `XOnlyPublicKey` + `Schnorr.verify`, and zero `Foundation` linkage (`otool -L` / `ldd`). |
 
 ## Out-of-Scope Boundaries
 

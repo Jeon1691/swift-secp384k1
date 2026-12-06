@@ -57,6 +57,14 @@ struct Scalar<Profile: Secp384k1Profile>: Equatable, Sendable {
         self = Self.reduceOnce(parsed, carry: 0)
     }
 
+    /// Reduces an internal 48-byte big-endian SHA-384 digest modulo `n`.
+    init(reducing48BigEndianBytes raw: [UInt8]) {
+        precondition(Profile.verifiedKind != nil)
+        precondition(raw.count == CurveSpec.digestByteCount)
+        let parsed = UInt384Limbs(unchecked48BigEndianBytes: raw)
+        self = Self.reduceOnce(parsed, carry: 0)
+    }
+
     /// Creates a scalar from already-validated profile-bound canonical bytes.
     init(_ canonicalBytes: CanonicalScalarBytes<Profile>) {
         let parsed = UInt384Limbs(unchecked48BigEndianBytes: canonicalBytes.bytes)
