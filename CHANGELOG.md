@@ -6,26 +6,32 @@ All notable changes to `SwiftSecp384k1` are documented in this file.
 
 ### Added
 - Stage 2 `a = 0` elliptic curve point arithmetic and compile-time isolated
-  x-only public-key parsing:
-  - Sealed `Secp384k1ProfileToken` binding `Secp384k1Profile` conformances to
-    verified built-in curve parameters without runtime existential overhead
+  x-only public-key parsing (hardened after dual peer review by Claude & Codex):
+  - Exact metatype-identity profile dispatch (`RoasbeefSecp384k1` /
+    `CallebtcSecp384k1`) with non-overridable static metadata and explicit
+    `SwiftSecp384k1Error.unsupportedProfile` rejection of custom conformers
+  - `O(1)`-memory / `O(1)`-time bounded fixed-width byte decoding
+    (`FixedWidthByteReader` using `withContiguousStorageIfAvailable` plus early
+    exit at byte `expected + 1` on non-contiguous collections)
   - `AffinePoint<Profile>` enforcing the Biehl–Meyer–Müller invalid-curve
     invariant (`y² = x³ + b mod p`) on every ingress, with even-`y` `liftX`
     normalization (`lift_x(1) == -G` on `RoasbeefSecp384k1` vs `lift_x(Gx) == G`
     on `CallebtcSecp384k1`)
   - `JacobianPoint<Profile>` with unified `isInfinity == z.isZero` state,
-    inversion-free projective equality, `a = 0` doubling, mixed & full addition,
-    inversion-free `hasAffineX` pre-check, verified `toAffine() -> AffinePoint?`,
-    and reference public scalar multiplication
+    inversion-free projective equality, `a = 0` doubling (`dbl-2009-l`),
+    mixed & full addition (`add-1998-cmo-2`), early `hasAffineX` pre-check,
+    verified `toAffine() -> AffinePoint?`, and reference public scalar
+    multiplication
   - Public `XOnlyPublicKey<Profile>` (`rawRepresentation`, `xCoordinate`,
-    `Equatable`, `Hashable`, `Sendable`) rejecting wrong lengths, lying
-    `Collection` counts, `>= p` out-of-range inputs, and off-curve x-coordinates
+    `Equatable`, `Hashable`, `Sendable`) rejecting unsupported profiles, wrong
+    lengths (including oversized lazy collections), `>= p` out-of-range inputs,
+    and off-curve x-coordinates
   - Clean-room Python Stage 2 vector generator
-    (`scripts/generate-stage2-vectors.py`) with `lift_x`, doubling, addition,
-    `[k]G`, `[k]P`, and pre-Stage-3 Schnorr linear combination vectors, plus
-    exhaustive 441-pair small-multiples group-law tests, pure-Swift `[n]G = ∞`
-    / `[n]P₄ = ∞` order checks, BMM invalid-curve tests, updated Consumer smoke
-    app, and `libFuzzer + ASan` coverage for `XOnlyPublicKey<Profile>`
+    (`scripts/generate-stage2-vectors.py` with `--check` replay verification)
+    plus exhaustive 441-pair small-multiples group-law tests, pure-Swift
+    `[n]G = ∞` / `[n]P₄ = ∞` order checks, odd-`y` & `-Z` parity tests, BMM
+    invalid-curve tests, updated Consumer smoke app, and `libFuzzer + ASan`
+    coverage for untruncated `XOnlyPublicKey<Profile>` inputs
 - Stage 1 canonical field & scalar arithmetic hardened after dual peer review
   (Claude & Codex):
   - Pure Swift stdlib 6-limb arithmetic (`LimbArithmetic`, `UInt768Limbs`) with

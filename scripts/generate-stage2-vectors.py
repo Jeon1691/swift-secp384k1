@@ -321,7 +321,8 @@ def build_profile_vectors(name: str, cfg: dict) -> dict:
     }
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    check_mode = "--check" in (argv if argv is not None else sys.argv[1:])
     root = Path(__file__).resolve().parent.parent
     vec_dir = root / "Tests" / "SwiftSecp384k1Tests" / "Vectors"
     manifest_path = vec_dir / "manifest.json"
@@ -333,8 +334,16 @@ def main() -> int:
         payload = build_profile_vectors(name, cfg)
         content = (json.dumps(payload, indent=2) + "\n").encode("utf-8")
         out_path = vec_dir / filename
-        out_path.write_bytes(content)
         digest = hashlib.sha256(content).hexdigest()
+        if check_mode:
+            require(out_path.is_file(), f"Missing committed fixture {filename}")
+            existing = out_path.read_bytes()
+            require(existing == content, f"Fixture drift detected in {filename} (regenerate via {Path(__file__).name})")
+            entry = vectors_map.get(filename, {})
+            require(entry.get("sha256") == digest, f"Manifest sha256 mismatch for {filename}")
+            continue
+
+        out_path.write_bytes(content)
         vectors_map[filename] = {
             "profile": name,
             "source": "in-repo-clean-room-python:scripts/generate-stage2-vectors.py",
@@ -349,6 +358,10 @@ def main() -> int:
             f"{len(payload['scalarMulArbitrary'])} mulP, "
             f"{len(payload['schnorrLinearCombination'])} schnorrEq (sha256={digest[:16]}...)"
         )
+
+    if check_mode:
+        print("Verified Stage 2 fixtures match scripts/generate-stage2-vectors.py byte-for-byte.")
+        return 0
 
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return 0

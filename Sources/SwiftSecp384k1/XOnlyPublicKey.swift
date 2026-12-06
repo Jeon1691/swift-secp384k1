@@ -16,10 +16,14 @@ public struct XOnlyPublicKey<Profile: Secp384k1Profile>: Equatable, Hashable, Se
     /// Parses and validates a 48-byte big-endian x-only public key for `Profile`.
     ///
     /// - Throws:
+    ///   - ``SwiftSecp384k1Error/unsupportedProfile`` if `Profile` is not a library-verified built-in profile.
     ///   - ``SwiftSecp384k1Error/invalidByteLength(expected:actual:)`` if `bytes` does not yield 48 bytes.
     ///   - ``SwiftSecp384k1Error/fieldElementOutOfRange`` if `int_be(bytes) >= p`.
     ///   - ``SwiftSecp384k1Error/publicKeyNotOnCurve`` if `x^3 + b` has no square root modulo `p`.
     public init<Bytes: Collection>(rawRepresentation bytes: Bytes) throws where Bytes.Element == UInt8 {
+        guard Profile.verifiedKind != nil else {
+            throw SwiftSecp384k1Error.unsupportedProfile
+        }
         let x = try FieldElement<Profile>(bigEndianBytes: bytes)
         guard let lifted = AffinePoint<Profile>.liftX(x) else {
             throw SwiftSecp384k1Error.publicKeyNotOnCurve
@@ -29,8 +33,13 @@ public struct XOnlyPublicKey<Profile: Secp384k1Profile>: Equatable, Hashable, Se
 
     /// Validates that a canonical field element `xCoordinate` lifts to a point on `Profile`'s curve.
     ///
-    /// - Throws: ``SwiftSecp384k1Error/publicKeyNotOnCurve`` if `x^3 + b` has no square root modulo `p`.
+    /// - Throws:
+    ///   - ``SwiftSecp384k1Error/unsupportedProfile`` if `Profile` is not a library-verified built-in profile.
+    ///   - ``SwiftSecp384k1Error/publicKeyNotOnCurve`` if `x^3 + b` has no square root modulo `p`.
     public init(xCoordinate: CanonicalFieldBytes<Profile>) throws {
+        guard Profile.verifiedKind != nil else {
+            throw SwiftSecp384k1Error.unsupportedProfile
+        }
         let x = FieldElement<Profile>(xCoordinate)
         guard let lifted = AffinePoint<Profile>.liftX(x) else {
             throw SwiftSecp384k1Error.publicKeyNotOnCurve

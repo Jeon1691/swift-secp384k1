@@ -35,8 +35,11 @@ struct Scalar<Profile: Secp384k1Profile>: Equatable, Sendable {
 
     /// Strictly parses 48 big-endian bytes in `[0, n - 1]` without silent reduction (for external inputs like `sig.s`).
     init<Bytes: Collection>(bigEndianBytes bytes: Bytes) throws where Bytes.Element == UInt8 {
+        guard let arith = Profile.verifiedArithmetic else {
+            throw SwiftSecp384k1Error.unsupportedProfile
+        }
         let parsed = try UInt384Limbs(bigEndianBytes: bytes)
-        guard parsed.isLessThan(Profile.arithmetic.groupOrder) else {
+        guard parsed.isLessThan(arith.groupOrder) else {
             throw SwiftSecp384k1Error.scalarOutOfRange
         }
         self.limbs = parsed
@@ -47,6 +50,9 @@ struct Scalar<Profile: Secp384k1Profile>: Equatable, Sendable {
     /// Because `n > 2^383`, every 48-byte unsigned integer is `< 2^384 < 2n`, so a single conditional
     /// subtraction produces the exact canonical residue in `[0, n - 1]`.
     init<Bytes: Collection>(reducingBigEndianBytes bytes: Bytes) throws where Bytes.Element == UInt8 {
+        guard Profile.verifiedArithmetic != nil else {
+            throw SwiftSecp384k1Error.unsupportedProfile
+        }
         let parsed = try UInt384Limbs(bigEndianBytes: bytes)
         self = Self.reduceOnce(parsed, carry: 0)
     }

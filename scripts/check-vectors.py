@@ -7,6 +7,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 VALID_PROFILES = {"roasbeef", "callebtc", "sha384-common"}
@@ -106,9 +107,28 @@ def main() -> int:
             )
             return 1
 
+    # Replay every registered in-repo clean-room Python generator in `--check` mode (no disk writes).
+    generators: set[Path] = set()
+    prefix = "in-repo-clean-room-python:"
+    for meta in vectors.values():
+        source = meta.get("source", "")
+        if isinstance(source, str) and source.startswith(prefix):
+            rel_script = source[len(prefix):]
+            script_path = (root / rel_script).resolve()
+            if not script_path.is_relative_to(root) or not script_path.is_file():
+                print(f"ERROR: Generator script missing or outside repo: {rel_script}", file=sys.stderr)
+                return 1
+            generators.add(script_path)
+
+    for script_path in sorted(generators):
+        res = subprocess.run([sys.executable, str(script_path), "--check"], check=False)
+        if res.returncode != 0:
+            print(f"ERROR: Generator replay check failed for {script_path.relative_to(root)}", file=sys.stderr)
+            return 1
+
     print(
         f"Verified vector manifest against CurveSpec.swift ({len(expected_commits)} pinned upstreams, "
-        f"{len(vectors)} vector files registered, 0 orphan files)."
+        f"{len(vectors)} vector files registered, {len(generators)} generator(s) replayed, 0 orphan files)."
     )
     return 0
 

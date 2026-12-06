@@ -53,8 +53,11 @@ struct FieldElement<Profile: Secp384k1Profile>: Equatable, Hashable, Sendable {
 
     /// Strictly parses 48 big-endian bytes in `[0, p - 1]` without silent reduction.
     init<Bytes: Collection>(bigEndianBytes bytes: Bytes) throws where Bytes.Element == UInt8 {
+        guard let arith = Profile.verifiedArithmetic else {
+            throw SwiftSecp384k1Error.unsupportedProfile
+        }
         let parsed = try UInt384Limbs(bigEndianBytes: bytes)
-        guard parsed.isLessThan(Profile.arithmetic.fieldModulus) else {
+        guard parsed.isLessThan(arith.fieldModulus) else {
             throw SwiftSecp384k1Error.fieldElementOutOfRange
         }
         self.limbs = parsed

@@ -258,6 +258,7 @@ final class CurveSpecTests: XCTestCase {
         }
 
         // A Collection whose `count` disagrees with its actual materialized elements must throw, not trap.
+        // Short lying collections report exact iterated length; oversized non-contiguous collections stop at byte 49 (actual: nil).
         let shortLying = LyingCountCollection(storage: [UInt8](repeating: 0, count: 16), reportedCount: 48)
         XCTAssertThrowsError(try CanonicalFieldBytes<RoasbeefSecp384k1>(shortLying)) { error in
             XCTAssertEqual(
@@ -269,7 +270,18 @@ final class CurveSpecTests: XCTestCase {
         XCTAssertThrowsError(try CanonicalScalarBytes<CallebtcSecp384k1>(longLying)) { error in
             XCTAssertEqual(
                 error as? SwiftSecp384k1Error,
-                .invalidByteLength(expected: CurveSpec.scalarByteCount, actual: 64)
+                .invalidByteLength(expected: CurveSpec.scalarByteCount, actual: nil)
+            )
+        }
+        let exactLying = LyingCountCollection(storage: RoasbeefSecp384k1.generatorXBytes, reportedCount: 1)
+        XCTAssertEqual(try CanonicalFieldBytes<RoasbeefSecp384k1>(exactLying).bytes, RoasbeefSecp384k1.generatorXBytes)
+
+        // Massive lazy collection must reject in O(1) time/memory without allocating 400 MB.
+        let hugeLazy = repeatElement(UInt8(0), count: 400_000_000)
+        XCTAssertThrowsError(try CanonicalFieldBytes<RoasbeefSecp384k1>(hugeLazy)) { error in
+            XCTAssertEqual(
+                error as? SwiftSecp384k1Error,
+                .invalidByteLength(expected: CurveSpec.fieldByteCount, actual: nil)
             )
         }
     }

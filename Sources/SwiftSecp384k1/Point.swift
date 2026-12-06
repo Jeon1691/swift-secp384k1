@@ -38,6 +38,14 @@ struct AffinePoint<Profile: Secp384k1Profile>: Equatable, Hashable, Sendable {
         self.y = y
     }
 
+    /// Internal constructor enforcing the curve equation via `precondition` so internal arithmetic bugs
+    /// can never silently masquerade as infinity in Release builds.
+    init(verifiedOnCurveX x: FieldElement<Profile>, y: FieldElement<Profile>) {
+        precondition(Self.satisfiesCurveEquation(x: x, y: y), "Internal point left curve invariant")
+        self.x = x
+        self.y = y
+    }
+
     /// Internal fast path for coordinates already algebraically proven to satisfy the curve equation.
     private init(uncheckedOnCurveX x: FieldElement<Profile>, y: FieldElement<Profile>) {
         assert(Self.satisfiesCurveEquation(x: x, y: y))
@@ -171,8 +179,9 @@ struct JacobianPoint<Profile: Secp384k1Profile>: Equatable, Sendable {
         return Self(x: x, y: y.negated(), z: z)
     }
 
-    /// Returns `[2]P` using the `a = 0` Jacobian doubling formula.
+    /// Returns `[2]P` using the `a = 0` Jacobian doubling formula (`EFD dbl-2009-l` / textbook `3X^2`, `4XY^2`).
     func doubled() -> Self {
+        // Note: `y.isZero` is defensive and mathematically unreachable on odd-prime-order built-in curves.
         if isInfinity || y.isZero {
             return .infinity
         }
@@ -188,7 +197,8 @@ struct JacobianPoint<Profile: Secp384k1Profile>: Equatable, Sendable {
         return result
     }
 
-    /// Mixed addition `self + affine` (`Z2 == 1`), handling infinity, doubling, and inverse cases.
+    /// Mixed addition `self + affine` (`Z2 == 1`, `EFD add-1998-cmo-2` mixed specialization),
+    /// handling infinity, doubling, and inverse cases.
     func adding(_ affine: AffinePoint<Profile>) -> Self {
         if isInfinity {
             return Self(affine: affine)
@@ -216,7 +226,8 @@ struct JacobianPoint<Profile: Secp384k1Profile>: Equatable, Sendable {
         return result
     }
 
-    /// Full Jacobian addition `self + other`, handling infinity, doubling, and inverse cases.
+    /// Full Jacobian addition `self + other` (`EFD add-1998-cmo-2`),
+    /// handling infinity, doubling, and inverse cases.
     func adding(_ other: Self) -> Self {
         if isInfinity {
             return other
@@ -250,6 +261,9 @@ struct JacobianPoint<Profile: Secp384k1Profile>: Equatable, Sendable {
     }
 
     /// Fast inversion-free Jacobian x-coordinate equality test: returns `true` iff finite and `X == targetX * Z^2`.
+    ///
+    /// - Note: This check is parity-blind (matches both `R` and `-R`). BIP-340-style Schnorr
+    ///   verification must still verify even affine `y` via ``toAffine()`` after passing this early check.
     func hasAffineX(_ targetX: FieldElement<Profile>) -> Bool {
         guard !isInfinity else {
             return false
@@ -257,7 +271,7 @@ struct JacobianPoint<Profile: Secp384k1Profile>: Equatable, Sendable {
         return x == targetX.multiplied(by: z.squared())
     }
 
-    /// Converts to a verified finite affine point `(X / Z^2, Y / Z^3)`, or returns `nil` at infinity.
+    /// Converts to a verified finite affine point `(X / Z^2, Y / Z^3)`, returning `nil` solely at infinity.
     func toAffine() -> AffinePoint<Profile>? {
         guard !isInfinity, let zInv = z.inverse() else {
             return nil
@@ -266,9 +280,7 @@ struct JacobianPoint<Profile: Secp384k1Profile>: Equatable, Sendable {
         let zInvCu = zInvSq.multiplied(by: zInv)
         let ax = x.multiplied(by: zInvSq)
         let ay = y.multiplied(by: zInvCu)
-        let point = try? AffinePoint(x: ax, y: ay)
-        assert(point != nil)
-        return point
+        return AffinePoint(verifiedOnCurveX: ax, y: ay)
     }
 
     /// Reference MSB-to-LSB public scalar multiplication `[scalar]point` using mixed addition.

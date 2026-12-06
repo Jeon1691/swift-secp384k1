@@ -1,6 +1,45 @@
 // Copyright the SwiftSecp384k1 contributors.
 // SPDX-License-Identifier: MIT
 
+/// Reads an exact fixed byte count in `O(expected)` time and `O(expected)` memory.
+///
+/// Uses `withContiguousStorageIfAvailable` for zero-copy `O(1)` length checks on contiguous
+/// buffers (`Array`, `ArraySlice`, `ContiguousArray`, `Data`), and falls back to bounded iteration
+/// that stops immediately upon encountering byte `expected + 1` on lazy or non-contiguous collections.
+enum FixedWidthByteReader {
+    static func readExact<Bytes: Collection>(
+        _ bytes: Bytes,
+        expected: Int
+    ) throws -> [UInt8] where Bytes.Element == UInt8 {
+        precondition(expected >= 0)
+        if let contiguous = bytes.withContiguousStorageIfAvailable({ buffer -> [UInt8]? in
+            guard buffer.count == expected else {
+                return nil
+            }
+            return Array(buffer)
+        }) {
+            if let exact = contiguous {
+                return exact
+            }
+            let exactActual = bytes.withContiguousStorageIfAvailable { $0.count }
+            throw SwiftSecp384k1Error.invalidByteLength(expected: expected, actual: exactActual)
+        }
+
+        var raw: [UInt8] = []
+        raw.reserveCapacity(expected)
+        for byte in bytes {
+            if raw.count == expected {
+                throw SwiftSecp384k1Error.invalidByteLength(expected: expected, actual: nil)
+            }
+            raw.append(byte)
+        }
+        guard raw.count == expected else {
+            throw SwiftSecp384k1Error.invalidByteLength(expected: expected, actual: raw.count)
+        }
+        return raw
+    }
+}
+
 /// Fixed-size 384-bit unsigned integer stored internally as six little-endian 64-bit limbs.
 ///
 /// Kept `internal` so limb representation and variable-time comparison helpers do not become
@@ -31,17 +70,23 @@ struct UInt384Limbs: Equatable, Hashable, Sendable {
         self.l5 = l5
     }
 
-    /// Parses an exact 48-byte big-endian unsigned integer into little-endian 64-bit limbs.
+    /// Parses an exact 48-byte big-endian unsigned integer into little-endian 64-bit limbs
+    /// in bounded `O(1)` time and `O(1)` memory.
     init<Bytes: Collection>(bigEndianBytes bytes: Bytes) throws where Bytes.Element == UInt8 {
-        var raw: [UInt8] = []
-        raw.reserveCapacity(CurveSpec.fieldByteCount)
-        for byte in bytes {
-            raw.append(byte)
-        }
-        guard raw.count == CurveSpec.fieldByteCount else {
-            throw SwiftSecp384k1Error.invalidByteLength(expected: CurveSpec.fieldByteCount, actual: raw.count)
+        if let decoded = try bytes.withContiguousStorageIfAvailable({ buffer -> UInt384Limbs in
+            guard buffer.count == CurveSpec.fieldByteCount else {
+                throw SwiftSecp384k1Error.invalidByteLength(
+                    expected: CurveSpec.fieldByteCount,
+                    actual: buffer.count
+                )
+            }
+            return UInt384Limbs(unchecked48BigEndianBuffer: buffer)
+        }) {
+            self = decoded
+            return
         }
 
+        let raw = try FixedWidthByteReader.readExact(bytes, expected: CurveSpec.fieldByteCount)
         self.init(unchecked48BigEndianBytes: raw)
     }
 
@@ -53,6 +98,16 @@ struct UInt384Limbs: Equatable, Hashable, Sendable {
         self.l2 = Self.loadBigEndianUInt64(raw, offset: 24)
         self.l1 = Self.loadBigEndianUInt64(raw, offset: 32)
         self.l0 = Self.loadBigEndianUInt64(raw, offset: 40)
+    }
+
+    private init(unchecked48BigEndianBuffer buffer: UnsafeBufferPointer<UInt8>) {
+        precondition(buffer.count == CurveSpec.fieldByteCount)
+        self.l5 = Self.loadBigEndianUInt64(buffer, offset: 0)
+        self.l4 = Self.loadBigEndianUInt64(buffer, offset: 8)
+        self.l3 = Self.loadBigEndianUInt64(buffer, offset: 16)
+        self.l2 = Self.loadBigEndianUInt64(buffer, offset: 24)
+        self.l1 = Self.loadBigEndianUInt64(buffer, offset: 32)
+        self.l0 = Self.loadBigEndianUInt64(buffer, offset: 40)
     }
 
     /// Serializes the value as 48 big-endian bytes.
@@ -88,6 +143,14 @@ struct UInt384Limbs: Equatable, Hashable, Sendable {
         var value: UInt64 = 0
         for index in 0..<8 {
             value = (value << 8) | UInt64(bytes[offset + index])
+        }
+        return value
+    }
+
+    private static func loadBigEndianUInt64(_ buffer: UnsafeBufferPointer<UInt8>, offset: Int) -> UInt64 {
+        var value: UInt64 = 0
+        for index in 0..<8 {
+            value = (value << 8) | UInt64(buffer[offset + index])
         }
         return value
     }
@@ -163,81 +226,111 @@ public enum CurveSpec: Sendable {
     public static let taggedHashPrefixByteCount = 96
 }
 
-/// Internal closed set of verified 384-bit curve profiles.
+/// Internal closed set of verified 384-bit curve profiles resolved strictly by exact metatype identity.
 enum CurveProfileKind: UInt8, Equatable, Hashable, Sendable {
     case roasbeef
     case callebtc
 }
 
-/// Opaque compile-time token sealing ``Secp384k1Profile`` arithmetic to verified built-in curves.
-///
-/// Only library-verified profiles can construct this token, preventing external unverified curves
-/// from violating field/scalar reduction invariants (`c < 2^28`, 193-bit `D = 2^384 - n`).
-public struct Secp384k1ProfileToken: Sendable {
-    let kind: CurveProfileKind
-    let arithmetic: CurveArithmeticParameters
-}
-
 /// Compile-time curve profile type isolating incompatible 384-bit `secp384k1` curve definitions.
 ///
-/// Raw 48-byte x-only encodings are ambiguous across curves (for example, `x = 4` lifts to a valid
-/// point on both `RoasbeefSecp384k1` and `CallebtcSecp384k1`). Parameterizing public keys,
-/// verification APIs, and canonical range checks by `Secp384k1Profile` turns cross-profile misuse
-/// into a compile-time type error.
-public protocol Secp384k1Profile: Sendable {
-    /// Opaque internal verification token binding this profile to its proven curve parameters.
-    static var profileToken: Secp384k1ProfileToken { get }
-    /// Upstream behavioral reference repository URL.
-    static var upstreamRepository: String { get }
-    /// Exact pinned upstream commit SHA.
-    static var upstreamCommit: String { get }
-    /// Observed upstream license status (`nil` when no upstream license file exists).
-    static var upstreamLicense: String? { get }
-    /// Internal non-standard curve identifier (never reuses NIST P-384 / OID 1.3.132.0.34).
-    static var curveIdentifier: String { get }
-    /// Internal non-standard wire-encoding profile identifier.
-    static var encodingProfile: String { get }
-    /// Domain-separation tag for auxiliary randomness hashing (`SHA384(tag) || SHA384(tag)`).
-    static var auxTag: String { get }
-    /// Domain-separation tag for nonce derivation hashing (`SHA384(tag) || SHA384(tag)`).
-    static var nonceTag: String { get }
-    /// Domain-separation tag for Schnorr challenge hashing (`SHA384(tag) || SHA384(tag)`).
-    static var challengeTag: String { get }
-    /// Short Weierstrass coefficient `a = 0` in `y^2 = x^3 + a*x + b`.
-    static var a: UInt64 { get }
-    /// Short Weierstrass coefficient `b` in `y^2 = x^3 + b`.
-    static var b: UInt64 { get }
-    /// Subgroup cofactor `h = 1`.
-    static var cofactor: UInt64 { get }
-    /// Single-word pseudo-Mersenne fold constant `c` where `p = 2^384 - c`.
-    static var fieldFoldConstant: UInt64 { get }
-    /// Canonical 48-byte big-endian encoding of field prime `p`.
-    static var fieldModulusBytes: [UInt8] { get }
-    /// Canonical 48-byte big-endian encoding of prime group order `n`.
-    static var groupOrderBytes: [UInt8] { get }
-    /// Canonical 48-byte big-endian encoding of base point `Gx`.
-    static var generatorXBytes: [UInt8] { get }
-    /// Canonical 48-byte big-endian encoding of base point `Gy`.
-    static var generatorYBytes: [UInt8] { get }
-    /// Whether the pinned base point `G` has an odd `y`-coordinate.
-    static var generatorHasOddY: Bool { get }
-}
+/// Only the two library-verified built-in profiles (``RoasbeefSecp384k1`` and ``CallebtcSecp384k1``)
+/// are supported. All arithmetic, range checks, and domain-separation tags are dispatched strictly by
+/// exact metatype identity and cannot be overridden by external conformances; any custom conformer
+/// is rejected at public ingress with ``SwiftSecp384k1Error/unsupportedProfile`` (or `false` from
+/// signature verification).
+public protocol Secp384k1Profile: Sendable {}
 
 extension Secp384k1Profile {
-    /// Verified pure-POD arithmetic parameters for internal field, scalar, and point operations.
-    static var arithmetic: CurveArithmeticParameters {
-        profileToken.arithmetic
+    /// Resolves the library-verified built-in curve strictly from immutable exact metatype identity.
+    @inline(__always)
+    static var verifiedKind: CurveProfileKind? {
+        if Self.self == RoasbeefSecp384k1.self {
+            return .roasbeef
+        }
+        if Self.self == CallebtcSecp384k1.self {
+            return .callebtc
+        }
+        return nil
     }
 
-    /// Verified metadata and domain-separation parameters for this profile.
-    static var verifiedParameters: CurveParameters {
-        switch profileToken.kind {
+    /// Returns verified pure-POD arithmetic parameters if `Self` is a built-in profile, else `nil`.
+    @inline(__always)
+    static var verifiedArithmetic: CurveArithmeticParameters? {
+        switch verifiedKind {
+        case .roasbeef:
+            return RoasbeefSecp384k1.arithmetic
+        case .callebtc:
+            return CallebtcSecp384k1.arithmetic
+        case nil:
+            return nil
+        }
+    }
+
+    /// Returns verified full curve metadata if `Self` is a built-in profile, else `nil`.
+    @inline(__always)
+    static var verifiedParameters: CurveParameters? {
+        switch verifiedKind {
         case .roasbeef:
             return RoasbeefSecp384k1.parameters
         case .callebtc:
             return CallebtcSecp384k1.parameters
+        case nil:
+            return nil
         }
     }
+
+    /// Internal fast accessor used only after ingress has proven `Self` is a verified built-in profile.
+    @inline(__always)
+    static var arithmetic: CurveArithmeticParameters {
+        guard let arith = verifiedArithmetic else {
+            preconditionFailure("Unsupported Secp384k1Profile reached internal arithmetic")
+        }
+        return arith
+    }
+
+    @inline(__always)
+    private static var requiredParameters: CurveParameters {
+        guard let params = verifiedParameters else {
+            preconditionFailure("Unsupported Secp384k1Profile metadata requested")
+        }
+        return params
+    }
+
+    /// Upstream behavioral reference repository URL (statically dispatched; non-overridable).
+    public static var upstreamRepository: String { requiredParameters.upstreamRepository }
+    /// Exact pinned upstream commit SHA (statically dispatched; non-overridable).
+    public static var upstreamCommit: String { requiredParameters.upstreamCommit }
+    /// Observed upstream license status (`nil` when no upstream license file exists).
+    public static var upstreamLicense: String? { requiredParameters.upstreamLicense }
+    /// Internal non-standard curve identifier (never reuses NIST P-384 / OID 1.3.132.0.34).
+    public static var curveIdentifier: String { requiredParameters.curveIdentifier }
+    /// Internal non-standard wire-encoding profile identifier.
+    public static var encodingProfile: String { requiredParameters.encodingProfile }
+    /// Domain-separation tag for auxiliary randomness hashing (`SHA384(tag) || SHA384(tag)`).
+    public static var auxTag: String { requiredParameters.auxTag }
+    /// Domain-separation tag for nonce derivation hashing (`SHA384(tag) || SHA384(tag)`).
+    public static var nonceTag: String { requiredParameters.nonceTag }
+    /// Domain-separation tag for Schnorr challenge hashing (`SHA384(tag) || SHA384(tag)`).
+    public static var challengeTag: String { requiredParameters.challengeTag }
+    /// Short Weierstrass coefficient `a = 0` in `y^2 = x^3 + a*x + b`.
+    public static var a: UInt64 { arithmetic.a }
+    /// Short Weierstrass coefficient `b` in `y^2 = x^3 + b`.
+    public static var b: UInt64 { arithmetic.b }
+    /// Subgroup cofactor `h = 1`.
+    public static var cofactor: UInt64 { arithmetic.cofactor }
+    /// Single-word pseudo-Mersenne fold constant `c` where `p = 2^384 - c`.
+    public static var fieldFoldConstant: UInt64 { arithmetic.fieldFoldConstant }
+    /// Canonical 48-byte big-endian encoding of field prime `p`.
+    public static var fieldModulusBytes: [UInt8] { arithmetic.fieldModulus.bigEndianBytes }
+    /// Canonical 48-byte big-endian encoding of prime group order `n`.
+    public static var groupOrderBytes: [UInt8] { arithmetic.groupOrder.bigEndianBytes }
+    /// Canonical 48-byte big-endian encoding of base point `Gx`.
+    public static var generatorXBytes: [UInt8] { arithmetic.generatorX.bigEndianBytes }
+    /// Canonical 48-byte big-endian encoding of base point `Gy`.
+    public static var generatorYBytes: [UInt8] { arithmetic.generatorY.bigEndianBytes }
+    /// Whether the pinned base point `G` has an odd `y`-coordinate.
+    public static var generatorHasOddY: Bool { arithmetic.generatorY.isOdd }
 }
 
 protocol Secp384k1InternalProfile: Secp384k1Profile {
@@ -245,41 +338,25 @@ protocol Secp384k1InternalProfile: Secp384k1Profile {
     static var parameters: CurveParameters { get }
 }
 
-extension Secp384k1InternalProfile {
-    public static var upstreamRepository: String { parameters.upstreamRepository }
-    public static var upstreamCommit: String { parameters.upstreamCommit }
-    public static var upstreamLicense: String? { parameters.upstreamLicense }
-    public static var curveIdentifier: String { parameters.curveIdentifier }
-    public static var encodingProfile: String { parameters.encodingProfile }
-    public static var auxTag: String { parameters.auxTag }
-    public static var nonceTag: String { parameters.nonceTag }
-    public static var challengeTag: String { parameters.challengeTag }
-    public static var a: UInt64 { arithmetic.a }
-    public static var b: UInt64 { arithmetic.b }
-    public static var cofactor: UInt64 { arithmetic.cofactor }
-    public static var fieldFoldConstant: UInt64 { arithmetic.fieldFoldConstant }
-    public static var fieldModulusBytes: [UInt8] { arithmetic.fieldModulus.bigEndianBytes }
-    public static var groupOrderBytes: [UInt8] { arithmetic.groupOrder.bigEndianBytes }
-    public static var generatorXBytes: [UInt8] { arithmetic.generatorX.bigEndianBytes }
-    public static var generatorYBytes: [UInt8] { arithmetic.generatorY.bigEndianBytes }
-    public static var generatorHasOddY: Bool { arithmetic.generatorY.isOdd }
-}
-
 /// Profile-bound canonical 48-byte big-endian value validated to lie in `[0, p - 1]` for `Profile`.
 public struct CanonicalFieldBytes<Profile: Secp384k1Profile>: Equatable, Hashable, Sendable {
     /// Canonical 48-byte big-endian representation.
     public let bytes: [UInt8]
 
-    /// Validates that `bytes` has length 48 and represents an integer strictly less than `Profile`'s `p`.
+    /// Validates that `Profile` is supported and `bytes` has length 48 with value `< p`.
     public init<Bytes: Collection>(_ bytes: Bytes) throws where Bytes.Element == UInt8 {
+        guard let arith = Profile.verifiedArithmetic else {
+            throw SwiftSecp384k1Error.unsupportedProfile
+        }
         let parsed = try UInt384Limbs(bigEndianBytes: bytes)
-        guard parsed.isLessThan(Profile.arithmetic.fieldModulus) else {
+        guard parsed.isLessThan(arith.fieldModulus) else {
             throw SwiftSecp384k1Error.fieldElementOutOfRange
         }
         self.bytes = parsed.bigEndianBytes
     }
 
     init(uncheckedCanonicalBytes bytes: [UInt8]) {
+        precondition(Profile.verifiedKind != nil)
         precondition(bytes.count == CurveSpec.fieldByteCount)
         assert(UInt384Limbs(unchecked48BigEndianBytes: bytes).isLessThan(Profile.arithmetic.fieldModulus))
         self.bytes = bytes
@@ -291,10 +368,13 @@ public struct CanonicalScalarBytes<Profile: Secp384k1Profile>: Equatable, Hashab
     /// Canonical 48-byte big-endian representation.
     public let bytes: [UInt8]
 
-    /// Validates that `bytes` has length 48 and represents an integer strictly less than `Profile`'s `n`.
+    /// Validates that `Profile` is supported and `bytes` has length 48 with value `< n`.
     public init<Bytes: Collection>(_ bytes: Bytes) throws where Bytes.Element == UInt8 {
+        guard let arith = Profile.verifiedArithmetic else {
+            throw SwiftSecp384k1Error.unsupportedProfile
+        }
         let parsed = try UInt384Limbs(bigEndianBytes: bytes)
-        guard parsed.isLessThan(Profile.arithmetic.groupOrder) else {
+        guard parsed.isLessThan(arith.groupOrder) else {
             throw SwiftSecp384k1Error.scalarOutOfRange
         }
         self.bytes = parsed.bigEndianBytes
@@ -371,8 +451,6 @@ public enum RoasbeefSecp384k1: Secp384k1InternalProfile {
         challengeTag: "secp384k1/challenge",
         arithmetic: arithmetic
     )
-
-    public static let profileToken = Secp384k1ProfileToken(kind: .roasbeef, arithmetic: arithmetic)
 }
 
 /// Experimental profile matching MIT-licensed `callebtc/secp384k1@5ec1579` (`y^2 = x^3 + 10`, `p = 2^384 - 25_454_517`).
@@ -444,6 +522,4 @@ public enum CallebtcSecp384k1: Secp384k1InternalProfile {
         challengeTag: "BIP0340-384/challenge",
         arithmetic: arithmetic
     )
-
-    public static let profileToken = Secp384k1ProfileToken(kind: .callebtc, arithmetic: arithmetic)
 }

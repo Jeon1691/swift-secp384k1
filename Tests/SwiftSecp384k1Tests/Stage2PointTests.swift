@@ -61,6 +61,8 @@ private struct Stage2VectorFile: Decodable {
 }
 
 final class Stage2PointTests: XCTestCase {
+    private enum RogueExternalProfile: Secp384k1Profile {}
+
     private struct LyingCountCollection: Collection {
         let storage: [UInt8]
         let reportedCount: Int
@@ -140,6 +142,7 @@ final class Stage2PointTests: XCTestCase {
         if let expectedAffine = expected {
             XCTAssertFalse(actual.isInfinity)
             XCTAssertTrue(actual.hasAffineX(expectedAffine.x))
+            XCTAssertFalse(actual.hasAffineX(expectedAffine.x.adding(.one)))
             XCTAssertEqual(actual, expectedAffine.jacobian)
             XCTAssertEqual(actual.toAffine(), expectedAffine)
         } else {
@@ -249,6 +252,23 @@ final class Stage2PointTests: XCTestCase {
             if let expectedFinite = expected {
                 XCTAssertTrue(expectedFinite.hasEvenY)
                 XCTAssertTrue(rPoint.hasAffineX(expectedFinite.x))
+                XCTAssertFalse(rPoint.hasAffineX(expectedFinite.x.adding(.one)))
+
+                // Negating both scalars produces -R (same x, ODD affine y): hasAffineX is parity-blind,
+                // while toAffine().hasEvenY must reject it.
+                let negR = JacobianPoint<P>.scalarMultiplyGenerator(s.negated())
+                    .adding(JacobianPoint<P>.scalarMultiply(e, pubKey.point))
+                XCTAssertTrue(negR.hasAffineX(expectedFinite.x))
+                let negRAffine = try XCTUnwrap(negR.toAffine())
+                XCTAssertEqual(negRAffine.x, expectedFinite.x)
+                XCTAssertFalse(negRAffine.hasEvenY)
+
+                // Rescaling by -1 flips raw Jacobian Y parity while preserving even affine y.
+                let rescaledNegOne = rPoint.rescaled(by: FieldElement<P>.one.negated())
+                XCTAssertNotEqual(rescaledNegOne.y.isOdd, rPoint.y.isOdd)
+                let rescaledAffine = try XCTUnwrap(rescaledNegOne.toAffine())
+                XCTAssertTrue(rescaledAffine.hasEvenY)
+                XCTAssertEqual(rescaledAffine, expectedFinite)
             }
         }
     }
@@ -338,7 +358,9 @@ final class Stage2PointTests: XCTestCase {
         let right = JacobianPoint<P>.scalarMultiplyGenerator(halfCeil)
         XCTAssertTrue(left.adding(right).isInfinity)
 
-        // Verify order n on non-generator point P_4 = liftX(4) as well (proving h = 1 prime-order group).
+        // Verify [n]P_4 == infinity for non-generator P_4 = liftX(4) as well.
+        // Together with prime n, non-identity [n]G == infinity, Lagrange's theorem, and Hasse-interval
+        // uniqueness in scripts/verify-curve-params.py, this confirms #E(Fp) = n (cofactor h = 1).
         let p4 = try XCTUnwrap(AffinePoint<P>.liftX(FieldElement<P>(4)))
         let nMinusOneP4 = JacobianPoint<P>.scalarMultiply(nMinusOne, p4)
         XCTAssertEqual(nMinusOneP4.toAffine(), p4.negated())
@@ -396,7 +418,7 @@ final class Stage2PointTests: XCTestCase {
         func assertOffCurveRejected<P: Secp384k1Profile>(_ profileType: P.Type) {
             let invalidPairs: [(FieldElement<P>, FieldElement<P>)] = [
                 (.zero, .zero),  // singular / uninitialized trap
-                (.zero, .one),  // order-6 point on y^2 = x^3 + 1
+                (.zero, .one),  // order-3 point on y^2 = x^3 + 1
                 (.one, .zero),  // order-2 point on y^2 = x^3 - 1
                 (FieldElement<P>.one.negated(), .zero),  // order-2 point on y^2 = x^3 + 1
                 (FieldElement<P>.generatorX, FieldElement<P>.generatorY.adding(.one)),  // perturbed Gy
@@ -456,15 +478,63 @@ final class Stage2PointTests: XCTestCase {
                 .invalidByteLength(expected: CurveSpec.publicKeyByteCount, actual: 12)
             )
         }
-        XCTAssertThrowsError(
-            try XOnlyPublicKey<RoasbeefSecp384k1>(rawRepresentation: RoasbeefSecp384k1.fieldModulusBytes)
-        ) { error in
-            XCTAssertEqual(error as? SwiftSecp384k1Error, .fieldElementOutOfRange)
+        let oversizedLazy = repeatElement(UInt8(0), count: 400_000_000)
+        XCTAssertThrowsError(try XOnlyPublicKey<RoasbeefSecp384k1>(rawRepresentation: oversizedLazy)) { error in
+            XCTAssertEqual(
+                error as? SwiftSecp384k1Error,
+                .invalidByteLength(expected: CurveSpec.publicKeyByteCount, actual: nil)
+            )
         }
-        XCTAssertThrowsError(
-            try XOnlyPublicKey<CallebtcSecp384k1>(rawRepresentation: CallebtcSecp384k1.fieldModulusBytes)
-        ) { error in
-            XCTAssertEqual(error as? SwiftSecp384k1Error, .fieldElementOutOfRange)
+
+        // Out-of-range x in [p, 2^384) and cross-profile modulus gap [p_R, p_C).
+        func bigEndianPlusOne(_ input: [UInt8]) -> [UInt8] {
+            var out = input
+            for idx in stride(from: out.count - 1, through: 0, by: -1) {
+                let (next, overflow) = out[idx].addingReportingOverflow(1)
+                out[idx] = next
+                if !overflow { break }
+            }
+            return out
+        }
+        let max384 = [UInt8](repeating: 0xff, count: CurveSpec.publicKeyByteCount)
+        let roasbeefPPlus1 = bigEndianPlusOne(RoasbeefSecp384k1.fieldModulusBytes)
+        let callebtcPPlus1 = bigEndianPlusOne(CallebtcSecp384k1.fieldModulusBytes)
+        for badRoasbeef in [RoasbeefSecp384k1.fieldModulusBytes, roasbeefPPlus1, max384] {
+            XCTAssertThrowsError(try XOnlyPublicKey<RoasbeefSecp384k1>(rawRepresentation: badRoasbeef)) { error in
+                XCTAssertEqual(error as? SwiftSecp384k1Error, .fieldElementOutOfRange)
+            }
+        }
+        // p_R lies in [p_R, p_C): valid field element on Callebtc (must NOT throw fieldElementOutOfRange).
+        do {
+            let lifted = try XOnlyPublicKey<CallebtcSecp384k1>(rawRepresentation: RoasbeefSecp384k1.fieldModulusBytes)
+            XCTAssertEqual(lifted.rawRepresentation, RoasbeefSecp384k1.fieldModulusBytes)
+        } catch let error as SwiftSecp384k1Error {
+            XCTAssertEqual(error, .publicKeyNotOnCurve)
+        }
+        for badCallebtc in [CallebtcSecp384k1.fieldModulusBytes, callebtcPPlus1, max384] {
+            XCTAssertThrowsError(try XOnlyPublicKey<CallebtcSecp384k1>(rawRepresentation: badCallebtc)) { error in
+                XCTAssertEqual(error as? SwiftSecp384k1Error, .fieldElementOutOfRange)
+            }
+        }
+
+        // 5. External/custom Secp384k1Profile conformers must be rejected with `.unsupportedProfile`.
+        XCTAssertThrowsError(try CanonicalFieldBytes<RogueExternalProfile>(xEquals4)) { error in
+            XCTAssertEqual(error as? SwiftSecp384k1Error, .unsupportedProfile)
+        }
+        XCTAssertThrowsError(try CanonicalScalarBytes<RogueExternalProfile>(xEquals4)) { error in
+            XCTAssertEqual(error as? SwiftSecp384k1Error, .unsupportedProfile)
+        }
+        XCTAssertThrowsError(try XOnlyPublicKey<RogueExternalProfile>(rawRepresentation: xEquals4)) { error in
+            XCTAssertEqual(error as? SwiftSecp384k1Error, .unsupportedProfile)
+        }
+        XCTAssertThrowsError(try FieldElement<RogueExternalProfile>(bigEndianBytes: xEquals4)) { error in
+            XCTAssertEqual(error as? SwiftSecp384k1Error, .unsupportedProfile)
+        }
+        XCTAssertThrowsError(try Scalar<RogueExternalProfile>(bigEndianBytes: xEquals4)) { error in
+            XCTAssertEqual(error as? SwiftSecp384k1Error, .unsupportedProfile)
+        }
+        XCTAssertThrowsError(try Scalar<RogueExternalProfile>(reducingBigEndianBytes: xEquals4)) { error in
+            XCTAssertEqual(error as? SwiftSecp384k1Error, .unsupportedProfile)
         }
 
         // Offset ArraySlice & Set/Hashable conformance.
@@ -474,8 +544,49 @@ final class Stage2PointTests: XCTestCase {
         let keySet: Set<XOnlyPublicKey<RoasbeefSecp384k1>> = [roasbeefKey, sliceKey]
         XCTAssertEqual(keySet.count, 1)
 
-        // Also exercise verifiedParameters on both profiles.
+        // Exact metatype identity resolution checks.
+        XCTAssertEqual(RoasbeefSecp384k1.verifiedKind, .roasbeef)
+        XCTAssertEqual(CallebtcSecp384k1.verifiedKind, .callebtc)
+        XCTAssertNil(RogueExternalProfile.verifiedKind)
         XCTAssertEqual(RoasbeefSecp384k1.verifiedParameters, RoasbeefSecp384k1.parameters)
         XCTAssertEqual(CallebtcSecp384k1.verifiedParameters, CallebtcSecp384k1.parameters)
+        XCTAssertNil(RogueExternalProfile.verifiedParameters)
+    }
+
+    func testDeterministicScalarMultiplicationAlgebraicLaws() throws {
+        func verifyScalarLaws<P: Secp384k1Profile>(_ profileType: P.Type, seed: UInt64) throws {
+            var state = seed
+            func nextScalar() throws -> Scalar<P> {
+                var bytes = [UInt8](repeating: 0, count: CurveSpec.scalarByteCount)
+                for wordIdx in 0..<6 {
+                    state &+= 0x9e37_79b9_7f4a_7c15
+                    var z = state
+                    z = (z ^ (z >> 30)) &* 0xbf58_476d_1ce4_e5b9
+                    z = (z ^ (z >> 27)) &* 0x94d0_49bb_1331_11eb
+                    let word = z ^ (z >> 31)
+                    let base = wordIdx * 8
+                    for shiftIdx in 0..<8 {
+                        bytes[base + shiftIdx] = UInt8(truncatingIfNeeded: word >> (56 - shiftIdx * 8))
+                    }
+                }
+                return try Scalar<P>(reducingBigEndianBytes: bytes)
+            }
+
+            for _ in 0..<4 {
+                let a = try nextScalar()
+                let b = try nextScalar()
+                let aG = JacobianPoint<P>.scalarMultiplyGenerator(a)
+                let bG = JacobianPoint<P>.scalarMultiplyGenerator(b)
+                let sumG = JacobianPoint<P>.scalarMultiplyGenerator(a.adding(b))
+                XCTAssertEqual(aG.adding(bG), sumG)
+
+                let prodG = JacobianPoint<P>.scalarMultiplyGenerator(a.multiplied(by: b))
+                let nestedG = JacobianPoint<P>.scalarMultiply(a, bG)
+                XCTAssertEqual(nestedG, prodG)
+            }
+        }
+
+        try verifyScalarLaws(RoasbeefSecp384k1.self, seed: 0x3842_0001)
+        try verifyScalarLaws(CallebtcSecp384k1.self, seed: 0x3842_0002)
     }
 }
