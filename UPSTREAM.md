@@ -32,3 +32,14 @@ vendored source code.
 3. **Proof non-transferability:** Upstream Lean 4 / Goose proofs (`Roasbeef`)
    and Sage / ECPP / Valgrind checks (`callebtc`) do **not** transfer to Swift
    correctness, constant-time execution, or production suitability.
+
+## Upstream Independent Verification Log
+
+- **`Roasbeef/secp384k1@b6cb6510c1d1a0613d27fbaf805a49e9012e4cb8`** (reproduced via `./scripts/reproduce-upstream-checks.sh --roasbeef` & `--schnorr`):
+  - `go run ./cmd/k384 verify`: 27/27 checks `ok`
+  - `go run ./cmd/k384 params -c 225114369 -b 7`: `p`, `n`, `G`, GLV `beta`/`lambda`/short lattice basis verified bit-for-bit against `CurveSpec.swift`
+  - `go test ./...`: all upstream Go tests pass
+  - **PARI/GP `2.19.1` `gp -fq verify.gp`**: 8/8 checks `ok` (including `main curve (c = 225114369, b = 7): ok`, `embedding degree = n - 1: ok`, twist order prime, CM discriminant `-3`, and GLV endomorphism)
+  - 3-way black-box Schnorr verification parity against Go `schnorr.Verify` across all 37 Stage 3 vectors
+- **`callebtc/secp384k1@5ec157929d09afa74906572a656eaaa05d9553a0`** (reproduced via `./scripts/reproduce-upstream-checks.sh --schnorr`):
+  - 3-way black-box Schnorr verification parity against MIT C `secp384k1_schnorrsig_verify` across all 37 Stage 3 vectors

@@ -73,6 +73,26 @@ public func fuzzOneInput(_ start: UnsafePointer<UInt8>, _ count: Int) -> CInt {
         if let parsedKey = try? XOnlyPublicKey<RoasbeefSecp384k1>(rawRepresentation: pk) {
             let okParsed = Schnorr<RoasbeefSecp384k1>.verify(signature: sig, for: msg, publicKey: parsedKey)
             precondition(okOneShot == okParsed)
+            if let parsedSig = try? SchnorrSignature<RoasbeefSecp384k1>(rawRepresentation: sig) {
+                let item = SchnorrBatchItem(signature: parsedSig, message: Array(msg), publicKey: parsedKey)
+                var distinctBatch: [SchnorrBatchItem<RoasbeefSecp384k1>] = [item]
+                for step in UInt8(1)...4 {
+                    var mutatedMsg = Array(msg)
+                    mutatedMsg.append(step)
+                    distinctBatch.append(
+                        SchnorrBatchItem(signature: parsedSig, message: mutatedMsg, publicKey: parsedKey)
+                    )
+                }
+                let expectedAll = distinctBatch.allSatisfy {
+                    Schnorr<RoasbeefSecp384k1>.verify($0.signature, for: $0.message, publicKey: $0.publicKey)
+                }
+                precondition(Schnorr<RoasbeefSecp384k1>.verifyBatch(distinctBatch) == expectedAll)
+                precondition(
+                    Schnorr<RoasbeefSecp384k1>.verifyBatch(
+                        [SchnorrBatchItem<RoasbeefSecp384k1>](repeating: item, count: 5)
+                    ) == okOneShot
+                )
+            }
             if okOneShot {
                 var tamperedSig = Array(sig)
                 tamperedSig[CurveSpec.signatureByteCount - 1] ^= 0x01
@@ -97,6 +117,26 @@ public func fuzzOneInput(_ start: UnsafePointer<UInt8>, _ count: Int) -> CInt {
         if let parsedKey = try? XOnlyPublicKey<CallebtcSecp384k1>(rawRepresentation: pk) {
             let okParsed = Schnorr<CallebtcSecp384k1>.verify(signature: sig, for: msg, publicKey: parsedKey)
             precondition(okOneShot == okParsed)
+            if let parsedSig = try? SchnorrSignature<CallebtcSecp384k1>(rawRepresentation: sig) {
+                let item = SchnorrBatchItem(signature: parsedSig, message: Array(msg), publicKey: parsedKey)
+                var distinctBatch: [SchnorrBatchItem<CallebtcSecp384k1>] = [item]
+                for step in UInt8(1)...4 {
+                    var mutatedMsg = Array(msg)
+                    mutatedMsg.append(step)
+                    distinctBatch.append(
+                        SchnorrBatchItem(signature: parsedSig, message: mutatedMsg, publicKey: parsedKey)
+                    )
+                }
+                let expectedAll = distinctBatch.allSatisfy {
+                    Schnorr<CallebtcSecp384k1>.verify($0.signature, for: $0.message, publicKey: $0.publicKey)
+                }
+                precondition(Schnorr<CallebtcSecp384k1>.verifyBatch(distinctBatch) == expectedAll)
+                precondition(
+                    Schnorr<CallebtcSecp384k1>.verifyBatch(
+                        [SchnorrBatchItem<CallebtcSecp384k1>](repeating: item, count: 5)
+                    ) == okOneShot
+                )
+            }
             if okOneShot {
                 var tamperedSig = Array(sig)
                 tamperedSig[CurveSpec.signatureByteCount - 1] ^= 0x01

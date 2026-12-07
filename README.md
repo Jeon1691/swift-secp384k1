@@ -49,10 +49,10 @@ for details.
 
 | Platform | Configuration | Status |
 | --- | --- | --- |
-| macOS (arm64, Swift 6.4) | SwiftPM Debug & Release, Swift 6 mode, zero-Foundation (`SwiftSecp384k1.o` + `--build-system native` / direct `swiftc`) | Verified locally (Stages 0–4, 33/33 tests, 98%+ coverage) |
-| iOS Simulator (iOS 16+ target, `iphonesimulator27.2`) | `xcodebuild test` (`iPhone 17`, strict concurrency, `-warnings-as-errors`) | Verified locally (Stages 0–4, 33/33 tests) |
-| Linux (`swift:5.9-jammy`, Swift 5.9) | SwiftPM Debug & Release, zero-Foundation `ldd` linkage | Verified locally in Docker (Stages 0–4, CI configured) |
-| Linux (`swift:6.0-noble`, Swift 6.0) | SwiftPM Debug & Release, Swift 6 mode, ELF hardening, libFuzzer+ASan | Verified locally in Docker (Stages 0–4, CI configured) |
+| macOS (arm64, Swift 6.4) | SwiftPM Debug & Release, Swift 6 mode, zero-Foundation (`SwiftSecp384k1.o` + `--build-system native` / direct `swiftc`) | Verified locally (Stages 0–4 + batch verify, 36/36 tests, 97%+ coverage) |
+| iOS Simulator (iOS 16+ target, `iphonesimulator27.2`) | `xcodebuild test` (`iPhone 17`, strict concurrency, `-warnings-as-errors`) | Verified locally (Stages 0–4 + batch verify, 36/36 tests) |
+| Linux (`swift:5.9-jammy`, Swift 5.9) | SwiftPM Debug & Release, zero-Foundation `ldd` linkage | Verified locally in Docker (Stages 0–4 + batch verify, CI configured) |
+| Linux (`swift:6.0-noble`, Swift 6.0) | SwiftPM Debug & Release, Swift 6 mode, ELF hardening, libFuzzer+ASan | Verified locally in Docker (Stages 0–4 + batch verify, CI configured) |
 
 ## Quick Verification
 

@@ -49,6 +49,16 @@ struct SwiftSecp384k1Consumer {
         let roasbeefSig = try SchnorrSignature<RoasbeefSecp384k1>(rawRepresentation: roasbeefSigBytes)
         precondition(Schnorr<RoasbeefSecp384k1>.verify(roasbeefSig, for: msgABC, publicKey: roasbeefGenKey))
         precondition(!Schnorr<RoasbeefSecp384k1>.verify(roasbeefSig, for: [UInt8](), publicKey: roasbeefGenKey))
+        let roasbeefBatchItem = SchnorrBatchItem(
+            signature: roasbeefSig,
+            message: msgABC,
+            publicKey: roasbeefGenKey
+        )
+        precondition(
+            Schnorr<RoasbeefSecp384k1>.verifyBatch(
+                [SchnorrBatchItem<RoasbeefSecp384k1>](repeating: roasbeefBatchItem, count: 5)
+            )
+        )
 
         let callebtcSigBytes = decodeHex(
             "038822bc1447eef59ba961e77c6d284e0c149e65f4665f09d7594a1e0ac3f836"
@@ -58,6 +68,16 @@ struct SwiftSecp384k1Consumer {
         let callebtcSig = try SchnorrSignature<CallebtcSecp384k1>(rawRepresentation: callebtcSigBytes)
         precondition(Schnorr<CallebtcSecp384k1>.verify(callebtcSig, for: msgABC, publicKey: callebtcGenKey))
         precondition(!Schnorr<CallebtcSecp384k1>.verify(callebtcSig, for: [UInt8](), publicKey: callebtcGenKey))
+        let callebtcBatchItem = SchnorrBatchItem(
+            signature: callebtcSig,
+            message: msgABC,
+            publicKey: callebtcGenKey
+        )
+        precondition(
+            Schnorr<CallebtcSecp384k1>.verifyBatch(
+                [SchnorrBatchItem<CallebtcSecp384k1>](repeating: callebtcBatchItem, count: 5)
+            )
+        )
 
         print(
             "SwiftSecp384k1Consumer: verified compile-time profiles, XOnlyPublicKey, and Schnorr "

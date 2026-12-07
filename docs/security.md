@@ -57,6 +57,7 @@ primitive in this library.**
 | `Scalar.adding` / `subtracting` / `negated` / `reduceOnce` | Source-level bitwise `conditionalSelect` (not LLVM-audited for constant-time codegen). | **No** |
 | `GLV.split` / `encodeWNAF` | **Variable-time:** sign branches on `k1`/`k2`, variable-length `w`-NAF loop and digit branches. | **No** |
 | `JacobianPoint.linearCombinationGLVStrauss` | **Variable-time:** digit-dependent point additions, secret-indexed affine table loads (`wG = 6`, `wP = 5`), skip-on-infinity. Public verification only. | **No** |
+| `PippengerMSM.sum` / `Schnorr.verifyBatch` | **Variable-time:** bucket-indexed mixed additions, zero-digit skipping, early off-curve `R.x` rejection; rejection-sampled uniform non-zero 192-bit CSPRNG + transcript-bound randomizers (`<= 1 / (2^192 - 1)` forgery soundness error). Callers processing untrusted batches should bound batch size (`~0.5–1 KiB` temporary memory per item). Public verification only. | **No** |
 | `JacobianPoint.doubled` / `adding` | **Variable-time:** special-case branches for infinity (`Z == 0`) and doubling/cancellation (`H == 0`). | **No** |
 | `AffinePoint.liftX` / `FieldElement.squareRoot` | Fixed exponent chain over branchy field reductions plus parity branch. | **No** |
 | `SHA384` | Fixed-structure FIPS 180-4 compression over public challenge inputs (`r \|\| P.x \|\| message`); message length is public. | **No** (not audited for secret preimages) |

@@ -114,9 +114,37 @@ chained doublings:
 
 ### 2.5 Concrete Profile Specialization Across SwiftPM Module Boundaries
 
-Dispatching public entry points (`XOnlyPublicKey.init`, `Schnorr.verify`) via
-`Profile.verifiedKind` into concrete `RoasbeefSecp384k1` / `CallebtcSecp384k1`
-specializations (guarded by checked runtime type casts) eliminated cross-module
-generic witness-table overhead, reducing external-consumer `Schnorr.verify`
-latency from `~185 µs` to **`96.5–98.1 µs`** and `XOnlyPublicKey.init` from
-`~14.4 µs` to **`6.0–6.1 µs`**.
+Dispatching public entry points (`XOnlyPublicKey.init`, `Schnorr.verify`,
+`Schnorr.verifyBatch`) via `Profile.verifiedKind` into concrete
+`RoasbeefSecp384k1` / `CallebtcSecp384k1` specializations (guarded by checked
+runtime type casts) eliminated cross-module generic witness-table overhead,
+reducing external-consumer `Schnorr.verify` latency from `~185 µs` to
+**`96.5–98.1 µs`** and `XOnlyPublicKey.init` from `~14.4 µs` to
+**`6.0–6.1 µs`**.
+
+## 3. Randomized Batch Verification (`Schnorr<Profile>.verifyBatch`)
+
+Using rejection-sampled uniform non-zero 192-bit CSPRNG + transcript-bound
+randomizers (forgery soundness error `<= 1 / (2^192 - 1)`), public-key
+deduplication, GLV 192-bit splitting, and signed-digit Pippenger bucket MSM
+(`c = 3...8`; batches of size `1...4` delegate directly to single-signature
+GLV-Strauss verification so small batches suffer zero Pippenger regression):
+
+Measured using all 12 unique-key Stage 3 vectors per profile (testing zero
+deduplication at `n = 4, 5, 8, 12`, mixed `12`-key workload at `n = 64`, and
+same-key deduplication at `n = 64`):
+
+| Profile | Batch Workload | Batch Median | Per-Signature Cost | Throughput | Speedup vs Single Verify |
+| --- | --- | --- | --- | --- | --- |
+| `RoasbeefSecp384k1` | `n = 4` (4 unique keys, single-verify path) | `467.2 µs` | `116.8 µs/sig` | `8,562 sigs/s` | `0.93×` (baseline) |
+| `RoasbeefSecp384k1` | `n = 5` (5 unique keys, Pippenger crossover) | `548.1 µs` | `109.6 µs/sig` | `9,123 sigs/s` | `0.99×` (breakeven) |
+| `RoasbeefSecp384k1` | `n = 8` (8 unique keys, zero dedup) | `785.6 µs` | **`98.2 µs/sig`** | `10,183 sigs/s` | **1.11×** |
+| `RoasbeefSecp384k1` | `n = 12` (12 unique keys, zero dedup) | `966.0 µs` | **`80.5 µs/sig`** | `12,423 sigs/s` | **1.35×** |
+| `RoasbeefSecp384k1` | `n = 64` (12 unique keys, mixed) | `2,062.2 µs` | **`32.2 µs/sig`** | `31,035 sigs/s` | **3.38×** |
+| `RoasbeefSecp384k1` | `n = 64` (1 unique key, same-key dedup) | `1,514.1 µs` | **`23.7 µs/sig`** | **`42,268 sigs/s`** | **4.60×** |
+| `CallebtcSecp384k1` | `n = 4` (4 unique keys, single-verify path) | `458.1 µs` | `114.5 µs/sig` | `8,731 sigs/s` | `0.86×` (baseline) |
+| `CallebtcSecp384k1` | `n = 5` (5 unique keys, Pippenger crossover) | `555.0 µs` | `111.0 µs/sig` | `9,009 sigs/s` | `0.88×` (crossover) |
+| `CallebtcSecp384k1` | `n = 8` (8 unique keys, zero dedup) | `727.0 µs` | **`90.9 µs/sig`** | `11,004 sigs/s` | **1.08×** |
+| `CallebtcSecp384k1` | `n = 12` (12 unique keys, zero dedup) | `960.9 µs` | **`80.1 µs/sig`** | `12,488 sigs/s` | **1.22×** |
+| `CallebtcSecp384k1` | `n = 64` (12 unique keys, mixed) | `2,111.7 µs` | **`33.0 µs/sig`** | `30,307 sigs/s` | **2.97×** |
+| `CallebtcSecp384k1` | `n = 64` (1 unique key, same-key dedup) | `1,511.2 µs` | **`23.6 µs/sig`** | **`42,350 sigs/s`** | **4.15×** |

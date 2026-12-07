@@ -4,7 +4,25 @@ All notable changes to `SwiftSecp384k1` are documented in this file.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-07
+
 ### Added
+- Randomized dual-profile Schnorr batch verification (`Schnorr<Profile>.verifyBatch`,
+  `SchnorrBatchItem<Profile>`, `BatchVerify.swift`, hardened after dual peer review
+  by Claude & Codex):
+  - Pure Swift stdlib `SystemRandomNumberGenerator` (48-byte CSPRNG) +
+    transcript-bound `SHA384` seed with exact rejection-sampled uniform non-zero
+    192-bit randomizers (`<= 1 / (2^192 - 1)` forgery soundness error)
+  - Public-key `x.limbs` deduplication, GLV 192-bit scalar splitting,
+    signed-digit Pippenger bucket MSM (`c = 3...8`, zero inversions), and
+    `n <= 4` delegation to single-signature GLV-Strauss verification
+  - Distinct-key and deduplicated Release benchmarks (`docs/benchmarks.md`:
+    `80.1–80.5 µs/sig` on 12 unique keys, `32.2–33.0 µs/sig` on `n = 64` mixed
+    keys, `23.6–23.7 µs/sig` / `>42,000 sigs/s` on `n = 64` same-key dedup)
+  - Batch adversarial/boundary unit tests (`Stage4BatchVerificationTests.swift`),
+    expanded 5-item batch differential fuzz oracle (`FuzzTarget.swift`), consumer
+    batch smoke test, and PARI/GP `2.19.1` `verify.gp` (8/8 `ok`) upstream
+    mathematical check (`UPSTREAM.md`)
 - Stage 4 performance optimization and security review (hardened after dual
   peer review by Claude & Codex):
   - First-principles GLV endomorphism (`glvBeta`, `glvLambda`), short lattice

@@ -87,21 +87,24 @@ private func runProfileBenchmarks<Profile: Secp384k1Profile>(
     name: String,
     vectors: [RawVector]
 ) throws {
-    precondition(vectors.count == 4)
+    precondition(vectors.count == 12)
     let pkBytesList = vectors.map { decodeHex($0.publicKeyHex) }
     let sigBytesList = vectors.map { decodeHex($0.signatureHex) }
     let msgBytesList = vectors.map { decodeHex($0.messageHex) }
 
     let pks = try pkBytesList.map { try XOnlyPublicKey<Profile>(rawRepresentation: $0) }
     let sigs = try sigBytesList.map { try SchnorrSignature<Profile>(rawRepresentation: $0) }
-    let tamperedSigs: [SchnorrSignature<Profile>] = try sigBytesList.map { raw in
+    precondition(Set(pks).count == 12)
+    let tamperedSigs: [SchnorrSignature<Profile>] = try sigBytesList.prefix(4).map { raw in
         var copy = raw
         copy[95] ^= 0x01
         return try SchnorrSignature<Profile>(rawRepresentation: copy)
     }
 
-    for i in 0..<4 {
+    for i in 0..<12 {
         precondition(Schnorr<Profile>.verify(sigs[i], for: msgBytesList[i], publicKey: pks[i]))
+    }
+    for i in 0..<4 {
         precondition(!Schnorr<Profile>.verify(tamperedSigs[i], for: msgBytesList[i], publicKey: pks[i]))
     }
 
@@ -114,7 +117,7 @@ private func runProfileBenchmarks<Profile: Secp384k1Profile>(
         let ok = (try? SchnorrSignature<Profile>(rawRepresentation: sigBytesList[i & 3])) != nil
         return ok ? 1 : 0
     }
-    _ = measureMedian(label: "Schnorr.verify (parsed valid)", warmup: 40, iterations: 400) { i in
+    let singleValid = measureMedian(label: "Schnorr.verify (parsed valid)", warmup: 40, iterations: 400) { i in
         let idx = i & 3
         return Schnorr<Profile>.verify(sigs[idx], for: msgBytesList[idx], publicKey: pks[idx]) ? 1 : 0
     }
@@ -130,9 +133,48 @@ private func runProfileBenchmarks<Profile: Secp384k1Profile>(
             publicKeyBytes: pkBytesList[idx]
         ) ? 1 : 0
     }
+
+    // Batch verification benchmarks covering zero-dedup distinct-key batches (n = 4, 5, 8, 12),
+    // mixed distinct-key batch (n = 64, 12 unique keys), and same-key dedup (n = 64, 1 unique key).
+    let baseItems: [SchnorrBatchItem<Profile>] = (0..<12).map { i in
+        SchnorrBatchItem(signature: sigs[i], message: msgBytesList[i], publicKey: pks[i])
+    }
+    let batchCases: [(size: Int, uniqueKeys: Int, desc: String)] = [
+        (4, 4, "n=4, 4 unique keys, single-verify fast path"),
+        (5, 5, "n=5, 5 unique keys, Pippenger crossover"),
+        (8, 8, "n=8, 8 unique keys, zero dedup"),
+        (12, 12, "n=12, 12 unique keys, zero dedup"),
+        (64, 12, "n=64, 12 unique keys, mixed"),
+        (64, 1, "n=64, 1 unique key, same-key dedup"),
+    ]
+    for spec in batchCases {
+        var batch: [SchnorrBatchItem<Profile>] = []
+        batch.reserveCapacity(spec.size)
+        for i in 0..<spec.size {
+            batch.append(baseItems[i % spec.uniqueKeys])
+        }
+        precondition(Schnorr<Profile>.verifyBatch(batch))
+        let iters = max(10, 160 / spec.size)
+        let batchTime = measureMedian(
+            label: "Schnorr.verifyBatch (\(spec.desc))",
+            warmup: 4,
+            iterations: iters
+        ) { _ in
+            Schnorr<Profile>.verifyBatch(batch) ? 1 : 0
+        }
+        let perSig = batchTime / Double(spec.size)
+        let ratio = Int(((singleValid / perSig) * 100.0).rounded())
+        let frac = ratio % 100
+        let fracStr = frac < 10 ? "0\(frac)" : "\(frac)"
+        print(
+            "    -> per-sig: \(formatMicros(perSig))/sig "
+                + "(\(Int((1.0 / perSig).rounded())) sigs/s, \(ratio / 100).\(fracStr)x vs single verify)"
+        )
+    }
 }
 
-// Vectors from Tests/SwiftSecp384k1Tests/Vectors/stage3-{roasbeef,callebtc}.json (deterministic-0..3)
+// All 12 unique-key valid vectors from Tests/SwiftSecp384k1Tests/Vectors/stage3-{roasbeef,callebtc}.json
+// (indices 0...3 are deterministic-0..3 so single-verify matches Stage 3 baseline apples-to-apples).
 private let roasbeefVectors: [RawVector] = [
     RawVector(
         publicKeyHex:
@@ -175,6 +217,94 @@ private let roasbeefVectors: [RawVector] = [
             + "31373d43494f555b61676d73797f858b91979da3a9afb5bbc1c7cdd3d9dfe5ebf1f7fd03090f151b21272d33393f454b"
             + "51575d63696f757b81878d93999fa5abb1b7bdc3c9cfd5dbe1e7edf3f9ff050b11171d23292f353b41474d53595f656b"
             + "71777d83"
+    ),
+    RawVector(
+        publicKeyHex:
+            "40aa6bef0b8d159d53ef009eea73b88051c8f3b538a2d6d0d00115b76c11dd7d961da7a9f6bbe5c697a1be87ce26d430",
+        signatureHex:
+            "b70e23a47d928cb770131cb413017c3fc0384f6ab2e3e3406a7aa6b0f45625f0570675df4917641d905ab5a44fbc2f8d"
+            + "94cabed58a1c3628ea2e13d6d3f479df1f233f7dfb1f672690f638fa304b6f8d86bbf20719be2881d03a51216b650b21",
+        messageHex:
+            "11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a"
+            + "61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aa"
+            + "b1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa"
+            + "01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b1219"
+    ),
+    RawVector(
+        publicKeyHex:
+            "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001",
+        signatureHex:
+            "5c89284898692ba6daf82da859cd5de721672f787b865d286422e9d522cb68aaa2d893b082a05853cd36f63db9aac54a"
+            + "5563bf3f9f2cd8951147445963f41f0bf9248620adf7992f055784a938efe14fbc099c1419a6b5a2a097d087c59c191b",
+        messageHex:
+            ""
+    ),
+    RawVector(
+        publicKeyHex:
+            "47fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffc39e9f6",
+        signatureHex:
+            "af80946e547f02908e655179bef316d23915a4d434526d19a1a6f9a566830281268962eaac64dd7c91b93cebcf28870b"
+            + "a3160933e9a3af29e9737c05d0a8220b1ec4833ed56dbc9f5a0ff9abd45999b272952e7d724643068d21bf45712968ba",
+        messageHex:
+            "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f"
+    ),
+    RawVector(
+        publicKeyHex:
+            "16c327671fb0fdcd32f85286ae0c83a2c93dedab1b3a129a2954a829f0826b14bba538a6f23c0022a2475d620bba1db0",
+        signatureHex:
+            "d63711e5d44aae7c22c1e54da04a21c0ec0d2e7b883f44af8154e211e9282a308dc6adfa9b451dc2a3e46953608323c8"
+            + "d9fe91bddde60a8002b59f831646c0bd469f6d374dccc897659cfad0a8325ccbab41e7705fab97b629d05dd61e02b91d",
+        messageHex:
+            "030e19242f3a45505b66717c87929da8b3bec9d4dfeaf5000b16212c37424d58636e79848f9aa5b0bbc6d1dce7f2fd08"
+            + "131e29343f4a55606b76818c97a2adb8c3ced9e4effa05101b26313c47525d68737e89949faab5c0cbd6e1ecf7020d18"
+            + "232e39444f5a65707b86919ca7b2bd"
+    ),
+    RawVector(
+        publicKeyHex:
+            "c2588692f26a0bf41048203d827e3e7069fa0ce5be81b21940a08f2d642faf9e74818fbf23c10b9db49f60e2aef0e929",
+        signatureHex:
+            "ae31315376d6bcac0c8f5ef593a644b263d3fb596256787eb85c78c08d235f7e4119d53f91516ced4e3c69349714716b"
+            + "6ab80e65f200721aff7b48352e369c162e6dfcdcf773da570980b4b86365856262e151e73cec4466f12ccee7d2180687",
+        messageHex:
+            "0714212e3b4855626f7c8996a3b0bdcad7e4f1fe0b1825323f4c596673808d9aa7b4c1cedbe8f5020f1c293643505d6a"
+            + "7784919eabb8c5d2dfecf90613202d3a4754616e7b8895a2afbcc9d6e3f0fd0a1724313e4b5865727f8c99a6b3c0cdda"
+            + "e7f4010e1b2835424f5c697683909daa"
+    ),
+    RawVector(
+        publicKeyHex:
+            "8398703bb4d1381f4c0b9d7fb070a162bd1367dbcba729333fd92ecb5bff008f46dedbbd4c25b24d720afa4fbe2dd18a",
+        signatureHex:
+            "287af7e2df54435446cbba99313597d3627a5aa9a9d4797350a84e927fba0222d5f2324566228ef80a45eced508382a0"
+            + "5493329e5682666723105bebfaaaf423d71dd0c96cf7ece0922cd5652a764900d98951535638989586b7d629ddfb22a9",
+        messageHex:
+            "091a2b3c4d5e6f8091a2b3c4d5e6f708192a3b4c5d6e7f90a1b2c3d4e5f60718293a4b5c6d7e8fa0b1c2d3e4f5061728"
+            + "394a5b6c7d8e9fb0c1d2e3f405162738495a6b7c8d9eafc0d1e2f30415263748596a7b8c9daebfd0e1f2031425364758"
+            + "697a8b9cadbecfe0f102132435465768798a9bacbdcedff001122334455667"
+    ),
+    RawVector(
+        publicKeyHex:
+            "ff33d2019bbcb95068dec6307886e0a26f1583dff549172b04797567dbc1d0ffbabbe7cd8c69f090099fc7049b9ed8e9",
+        signatureHex:
+            "c5f100d51c79358729efee5310e3e1c2a4ef20c680b9347b43fe7949cd896a5c4c2a52d7accda61342a670beb527c776"
+            + "7e9a657904e412cc8ab11b3ef908a62607430fe8191f54244cc769f641b3a0ba023eb90402828238c21e7e14e926a3cf",
+        messageHex:
+            "01182f465d748ba2b9d0e7fe152c435a71889fb6cde4fb122940576e859cb3cae1f80f263d546b8299b0c7def50c233a"
+            + "51687f96adc4dbf20920374e657c93aac1d8ef061d344b627990a7bed5ec031a31485f768da4bbd2e900172e455c738a"
+            + "a1b8cfe6fd142b425970879eb5cce3fa11283f566d849bb2c9e0f70e253c536a"
+    ),
+    RawVector(
+        publicKeyHex:
+            "93d0d594afcd9d7f3e72088dbbb158315c9d08c9a3d9381e5b314a27d76ddc57f515883a7fe8b7a4e4852be0d6048a23",
+        signatureHex:
+            "f8e6c79cc43f606bac3c987119b44b8ad9b19b5665176ebb2d2d89d2883d349800647634e81e38303e7612bb9ad074cd"
+            + "a37b7dd52d28f9007451869edecf837802694ed18cf614bb89592f68635dccec0802c9d4abd031fafcca60c8d8a7af53",
+        messageHex:
+            "052e5780a9d2fb244d769fc8f11a436c95bee71039628bb4dd062f5881aad3fc254e77a0c9f21b446d96bfe8113a638c"
+            + "b5de07305982abd4fd264f78a1caf31c456e97c0e9123b648db6df08315a83acd5fe275079a2cbf41d466f98c1ea133c"
+            + "658eb7e009325b84add6ff28517aa3ccf51e477099c2eb143d668fb8e10a335c85aed70029527ba4cdf61f48719ac3ec"
+            + "153e6790b9e20b345d86afd8012a537ca5cef72049729bc4ed163f6891bae30c355e87b0d9022b547da6cff8214a739c"
+            + "c5ee17406992bbe40d365f88b1da032c557ea7d0f9224b749dc6ef18416a93bce50e376089b2db042d567fa8d1fa234c"
+            + "759ec7f019426b94bde60f38618ab3dc"
     ),
 ]
 
@@ -220,6 +350,94 @@ private let callebtcVectors: [RawVector] = [
             + "31373d43494f555b61676d73797f858b91979da3a9afb5bbc1c7cdd3d9dfe5ebf1f7fd03090f151b21272d33393f454b"
             + "51575d63696f757b81878d93999fa5abb1b7bdc3c9cfd5dbe1e7edf3f9ff050b11171d23292f353b41474d53595f656b"
             + "71777d83"
+    ),
+    RawVector(
+        publicKeyHex:
+            "eaa2445608490162e535142f9f65515cbc7c13f5bfc1b2a07bc1704b239b622d6ee0f9d03533da0ce96faafbef33048d",
+        signatureHex:
+            "8f2eea6d31f25ba19a0b7aea47077595fdeb6e5a96d6c96e944f118c1ede51dbbd60895ac1f6f2cb4dcd2a9f997a92f4"
+            + "547858bda7bb6754e03d3e78e10f7b41136c5ce228dc746d51fbe97ddc4ca488d0548269f961f54618ea2abb24327156",
+        messageHex:
+            "11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a"
+            + "61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959ca3aa"
+            + "b1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa"
+            + "01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b1219"
+    ),
+    RawVector(
+        publicKeyHex:
+            "a7b1e206f9d3d7f8a4f19de3de57a6692a6877201701c7af742de371bcbba9c4e77634f3ff4ad0c4a2ba9c395c21b3b7",
+        signatureHex:
+            "ad8a033bec7a0fe561598020da05e6a87762096dbc145ed8fb44216032dc06331718137b8b9da249b5d01020df007181"
+            + "a69b91f0db41bc38c90272b1105b08418ef232e60609e3e4a7a8fc7a2748e521b794a3917ea3b7a3af5de89f46b10ea1",
+        messageHex:
+            ""
+    ),
+    RawVector(
+        publicKeyHex:
+            "b668b9d0f48c7bee6c17de4da7600a5754b4e02e4b6145734ef8e9bef9d65489480ad94f86c65cd1f01ba04bab68c6aa",
+        signatureHex:
+            "764ee98261e610178319477d5e6903b0b7ae098480e49ac5e336d423412d503182e44b221f7605a95eedc8373e700fa6"
+            + "e248470d8b494d61d1a348812cd1deca7a75db3083b8f487da93b621788470a0d230e3024edb4090a4779d8eb375b041",
+        messageHex:
+            "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f"
+    ),
+    RawVector(
+        publicKeyHex:
+            "7a60d06ffc5a21add1eced25b24068473493c192c0aaa1651ffb2d81c6162cc4115618f9da55fbbdaaa04b9db9715155",
+        signatureHex:
+            "b427d856f5ae7398c5345b06e46cc03e277524efe9390d282053e2b7d2144c8eb640e19d11aaf8caa119f5c6d02bbbc4"
+            + "258ccbe33980468103c4bf616ad00caa4f7cbbe46ef470aca248a20236ab5f7f14eb5546fe971a64092ce0ea01271c41",
+        messageHex:
+            "030e19242f3a45505b66717c87929da8b3bec9d4dfeaf5000b16212c37424d58636e79848f9aa5b0bbc6d1dce7f2fd08"
+            + "131e29343f4a55606b76818c97a2adb8c3ced9e4effa05101b26313c47525d68737e89949faab5c0cbd6e1ecf7020d18"
+            + "232e39444f5a65707b86919ca7b2bd"
+    ),
+    RawVector(
+        publicKeyHex:
+            "c919d3ab2cbce840ac051aaa3320ca632532b177b7059ac7aa71f7517e9753a1b652d7c6767d149364ee9eca4c31b564",
+        signatureHex:
+            "768a69bb22e91798a65f795b4e442d19dd64333839ade883ebdf410fda0bd7fda2ae8de26d59758b95b3882ccf51f820"
+            + "90780d495ad7166a41dce41d50a3896657e43e7ed065934fdc51802e83499184a2f94c3ea273fe8f9fad1ba85daa8224",
+        messageHex:
+            "0714212e3b4855626f7c8996a3b0bdcad7e4f1fe0b1825323f4c596673808d9aa7b4c1cedbe8f5020f1c293643505d6a"
+            + "7784919eabb8c5d2dfecf90613202d3a4754616e7b8895a2afbcc9d6e3f0fd0a1724313e4b5865727f8c99a6b3c0cdda"
+            + "e7f4010e1b2835424f5c697683909daa"
+    ),
+    RawVector(
+        publicKeyHex:
+            "c8417ce69734ffeae54e3864f74ea30d0769095c7a86222f977fd112bd3658a07543ec66fd0baa6bb12857dd792f128c",
+        signatureHex:
+            "d78a7c46acf9bd0f5bf67616a2fb579eec0c4f383fc6c7c1998a180dcdf9667a739a17423f46dcf4846a054572270015"
+            + "c7949a46c34b523ae87f90fac4ca9468f6c46f97567316d2e829e5a32a107ed91dbb7a36e3767394bfc6ff8ac2c3fa1b",
+        messageHex:
+            "091a2b3c4d5e6f8091a2b3c4d5e6f708192a3b4c5d6e7f90a1b2c3d4e5f60718293a4b5c6d7e8fa0b1c2d3e4f5061728"
+            + "394a5b6c7d8e9fb0c1d2e3f405162738495a6b7c8d9eafc0d1e2f30415263748596a7b8c9daebfd0e1f2031425364758"
+            + "697a8b9cadbecfe0f102132435465768798a9bacbdcedff001122334455667"
+    ),
+    RawVector(
+        publicKeyHex:
+            "963376bbd016af3b5c8bf6566e293b1f70f48d3241f364393f54d2c7b7799defdecf89f71c1e1f4bc32435d4c47330ea",
+        signatureHex:
+            "489ea75dbeaff049f6a7d3efcd51f2662100f7949d329e122895c09342afa4c0d94582f517eac3aa2680088872e9d341"
+            + "bc414d45a451df58f32f154cbad012d01ab1cd1432876c9124881cc88260d7c375fc6096c431151113f4aa6c81a7381d",
+        messageHex:
+            "01182f465d748ba2b9d0e7fe152c435a71889fb6cde4fb122940576e859cb3cae1f80f263d546b8299b0c7def50c233a"
+            + "51687f96adc4dbf20920374e657c93aac1d8ef061d344b627990a7bed5ec031a31485f768da4bbd2e900172e455c738a"
+            + "a1b8cfe6fd142b425970879eb5cce3fa11283f566d849bb2c9e0f70e253c536a"
+    ),
+    RawVector(
+        publicKeyHex:
+            "6a15b82fea53e2d2425620d6f218e81bd3ee6ff6fa94720b04c3cb844565302f6bf7970f21731c0718601f7c4946670f",
+        signatureHex:
+            "0904dcc38d35100c9213f842e479e591d24dbdee44bfb9facc72fabde7cb1123b5bebc203a264ea086e632940c343ded"
+            + "4fbcbe752d927252b6ab9a62ac5daf1e171826393dd6b22b34a886e3279d517443b7b727b29b2e005bddb714af93f39b",
+        messageHex:
+            "052e5780a9d2fb244d769fc8f11a436c95bee71039628bb4dd062f5881aad3fc254e77a0c9f21b446d96bfe8113a638c"
+            + "b5de07305982abd4fd264f78a1caf31c456e97c0e9123b648db6df08315a83acd5fe275079a2cbf41d466f98c1ea133c"
+            + "658eb7e009325b84add6ff28517aa3ccf51e477099c2eb143d668fb8e10a335c85aed70029527ba4cdf61f48719ac3ec"
+            + "153e6790b9e20b345d86afd8012a537ca5cef72049729bc4ed163f6891bae30c355e87b0d9022b547da6cff8214a739c"
+            + "c5ee17406992bbe40d365f88b1da032c557ea7d0f9224b749dc6ef18416a93bce50e376089b2db042d567fa8d1fa234c"
+            + "759ec7f019426b94bde60f38618ab3dc"
     ),
 ]
 

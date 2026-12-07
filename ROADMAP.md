@@ -75,10 +75,15 @@ dual-profile `secp384k1` curve and Schnorr verifier pinned in
 - Achieved **2.95×–3.10×** true end-to-end SwiftPM Release speedup on
   `Schnorr.verify` (`~290–299 µs` → **`96.5–98.1 µs`**, `>10,000 sigs/s`) and
   **2.30×–2.36×** on `XOnlyPublicKey.init` (`~14 µs` → **`6.0–6.1 µs`**),
-  verified across macOS Swift 6.4, iOS Simulator, Linux Swift 5.9/6.0, 3-way
-  Go/MIT-C/Swift cross-validation, and dual Claude & Codex security review.
+  plus randomized GLV + signed-digit Pippenger batch verification
+  (`Schnorr<Profile>.verifyBatch`: `80.1–80.5 µs/sig` on 12 unique keys,
+  `32.2–33.0 µs/sig` on `n = 64` mixed keys, `23.6–23.7 µs/sig` on `n = 64`
+  same-key deduplicated batches, `>42,000 sigs/s`), verified across macOS
+  Swift 6.4, iOS Simulator, Linux Swift 5.9/6.0, PARI/GP `verify.gp` (8/8 ok),
+  3-way Go/MIT-C/Swift cross-validation, and dual Claude & Codex security
+  reviews.
 
-## Explicitly Out of Scope (Initial Release)
+## Explicitly Out of Scope (Initial `v0.1.0` Release)
 
 - Private-key generation, signing, and nonce derivation
 - ECDSA, ECDH, Recovery, MuSig2, ElligatorSwift, Silent Payments, SEC 1 / DER
