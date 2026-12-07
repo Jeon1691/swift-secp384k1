@@ -53,12 +53,30 @@ dual-profile `secp384k1` curve and Schnorr verifier pinned in
 - Extend `FuzzTarget.swift` (`-sanitize=fuzzer,address`) and verify iOS
   Simulator tests via `xcodebuild test` before marking iOS supported.
 
-## Stage 4 — Separate Optimization & Security Review
+## Stage 4 — Separate Optimization & Security Review (Completed)
 
-- Evaluate GLV endomorphism split (576-bit Babai shift), Strauss multi-scalar
-  multiplication, `safegcd` inversion (885/900 divsteps), and deferred field
-  normalization individually against the canonical reference path with Swift
-  Release benchmarks.
+- Derived and independently verified (`scripts/verify-curve-params.py`) GLV
+  endomorphism (`beta`, `lambda`), short lattice bases, 576-bit word-aligned
+  Babai rounding constants (`|k1|, |k2| < 2^192`), and `p^-1 mod 2^60` for both
+  `RoasbeefSecp384k1` and `CallebtcSecp384k1`.
+- Implemented and individually benchmarked (`Benchmarks/`, `docs/benchmarks.md`):
+  - Dedicated 21-mul squaring (`LimbArithmetic.squareFull`, **1.45×–1.47×**)
+  - Pure Swift 5.9 `7 x 60`-bit Bernstein–Yang `safegcd` (`SafeGCD.swift`:
+    fixed `15 x 60 = 900 >= 885` and public-input `inversePublicVarTime()`
+    **4.71×–5.70×** faster than squareFull-accelerated Fermat)
+  - `EFD dbl-2009-l` (`2M + 5S`), fast-path canonical `FieldElement` reductions,
+    and checked concrete profile specialization (`XOnlyPublicKey`, `Schnorr`)
+  - 4-way GLV + `w`-NAF Strauss MSM (`GLV.swift`, `wG = 6`, `wP = 5`,
+    **2.02×–2.18×** over 1-bit Shamir, **3.39×–3.58×** over 2× `scalarMultiply`)
+  - Evaluated deferred field normalization (`NonCanonical64` 1.07×–1.08×,
+    combined `7 x 56` lazy-limb probe 1.46×–1.50×) and retained strict canonical
+    `6 x UInt64` for zero magnitude-overflow surface; documented full timing
+    classification in `docs/security.md`.
+- Achieved **2.95×–3.10×** true end-to-end SwiftPM Release speedup on
+  `Schnorr.verify` (`~290–299 µs` → **`96.5–98.1 µs`**, `>10,000 sigs/s`) and
+  **2.30×–2.36×** on `XOnlyPublicKey.init` (`~14 µs` → **`6.0–6.1 µs`**),
+  verified across macOS Swift 6.4, iOS Simulator, Linux Swift 5.9/6.0, 3-way
+  Go/MIT-C/Swift cross-validation, and dual Claude & Codex security review.
 
 ## Explicitly Out of Scope (Initial Release)
 

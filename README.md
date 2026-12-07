@@ -49,10 +49,10 @@ for details.
 
 | Platform | Configuration | Status |
 | --- | --- | --- |
-| macOS (arm64, Swift 6.4) | SwiftPM Debug & Release, Swift 6 mode, zero-Foundation (`SwiftSecp384k1.o` + `--build-system native` / direct `swiftc`) | Verified locally (Stages 0–3, 25/25 tests) |
-| iOS Simulator (iOS 16+ target, `iphonesimulator27.2`) | `xcodebuild test` (`iPhone 17`, strict concurrency, `-warnings-as-errors`) | Verified locally (Stages 0–3, 25/25 tests) |
-| Linux (`swift:5.9-jammy`, Swift 5.9) | SwiftPM Debug & Release, zero-Foundation `ldd` linkage | Verified locally in Docker (CI configured) |
-| Linux (`swift:6.0-noble`, Swift 6.0) | SwiftPM Debug & Release, Swift 6 mode, ELF hardening, libFuzzer+ASan | Verified locally in Docker (CI configured) |
+| macOS (arm64, Swift 6.4) | SwiftPM Debug & Release, Swift 6 mode, zero-Foundation (`SwiftSecp384k1.o` + `--build-system native` / direct `swiftc`) | Verified locally (Stages 0–4, 33/33 tests, 98%+ coverage) |
+| iOS Simulator (iOS 16+ target, `iphonesimulator27.2`) | `xcodebuild test` (`iPhone 17`, strict concurrency, `-warnings-as-errors`) | Verified locally (Stages 0–4, 33/33 tests) |
+| Linux (`swift:5.9-jammy`, Swift 5.9) | SwiftPM Debug & Release, zero-Foundation `ldd` linkage | Verified locally in Docker (Stages 0–4, CI configured) |
+| Linux (`swift:6.0-noble`, Swift 6.0) | SwiftPM Debug & Release, Swift 6 mode, ELF hardening, libFuzzer+ASan | Verified locally in Docker (Stages 0–4, CI configured) |
 
 ## Quick Verification
 
@@ -62,7 +62,7 @@ python3 scripts/check-source-headers.py
 python3 scripts/check-no-deps.py
 python3 scripts/verify-curve-params.py
 python3 scripts/check-vectors.py
-find Sources Tests Fuzz/Sources Examples -name '*.swift' -not -path '*/.build/*' -print0 | sort -z | xargs -0 \
+find Sources Tests Fuzz/Sources Examples Benchmarks/SwiftSecp384k1Benchmarks/Sources Benchmarks/Microbenchmarks -name '*.swift' -not -path '*/.build/*' -print0 | sort -z | xargs -0 \
   swift format lint --strict --configuration .swift-format
 swift build --only-use-versions-from-resolved-file -Xswiftc -strict-concurrency=complete -Xswiftc -warnings-as-errors
 swift test -c release -Xswiftc -strict-concurrency=complete -Xswiftc -warnings-as-errors
@@ -75,6 +75,7 @@ swift test -Xswiftc -strict-concurrency=complete -Xswiftc -warnings-as-errors
 
 - [ADR-001: Dual-Profile Curve & Schnorr Spec](docs/adr/ADR-001-curve-and-encoding-spec.md)
 - [Architecture](docs/architecture.md)
+- [Benchmarks (Stage 4 Optimization & Evaluation)](docs/benchmarks.md)
 - [Testing & Cross-Verification](docs/testing.md)
 - [Builds & Repeatability](docs/builds.md)
 - [Compiler Warning Policy](docs/compiler-warnings.md)

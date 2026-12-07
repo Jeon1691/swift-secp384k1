@@ -6,9 +6,13 @@ DerivedData/
 *.xcworkspace
 *.profraw
 coverage/
+sonar-coverage.xml
+swift-codecov.json
 .omc/
 Examples/**/.build/
 Examples/**/.swiftpm/
+Benchmarks/**/.build/
+Benchmarks/**/.swiftpm/
 Fuzz/.build/
 Fuzz/.swiftpm/
 Fuzz/corpus/

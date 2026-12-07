@@ -7,8 +7,9 @@
 /// uses `Profile.arithmetic.scalarComplement` (`D = 2^384 - n`, 193 bits across four limbs
 /// with `l3 == 1` and `l4 == l5 == 0`) and never shares reduction logic with `FieldElement<Profile>`.
 ///
-/// - Note: Stages 1-3 target public verification inputs only (not constant-time for secret data).
-///   `Hashable` is intentionally omitted to avoid leaking scalars into hash tables.
+/// - Note: Public-input verification only (source-level branch-free add/sub/reduce, not LLVM-audited
+///   for secret data; see `docs/security.md`). `Hashable` is intentionally omitted to avoid leaking
+///   scalars into hash tables.
 struct Scalar<Profile: Secp384k1Profile>: Equatable, Sendable {
     let limbs: UInt384Limbs
 
@@ -22,8 +23,13 @@ struct Scalar<Profile: Secp384k1Profile>: Equatable, Sendable {
         Self(canonical: UInt384Limbs(l0: 1, l1: 0, l2: 0, l3: 0, l4: 0, l5: 0))
     }
 
+    /// GLV endomorphism eigenvalue `lambda mod n` (`phi(P) == [lambda]P`).
+    static var glvLambda: Self {
+        Self(canonical: Profile.arithmetic.glvLambda)
+    }
+
     /// Creates a scalar from limbs already proven to lie in `[0, n - 1]`.
-    private init(canonical limbs: UInt384Limbs) {
+    init(canonical limbs: UInt384Limbs) {
         assert(limbs.isLessThan(Profile.arithmetic.groupOrder))
         self.limbs = limbs
     }

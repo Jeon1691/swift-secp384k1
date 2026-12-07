@@ -35,6 +35,13 @@ PROFILES = {
         "inv_tail": 0x029506FD,
         "inv_tail_bits": 28,
         "nums_gen_tag": None,
+        "glv_beta": 0x7096ECCEFA2057C85292100CF31E330D82BA2E5A7FA3ED0D44A178F27282F01B4B1AC1A17616E57647A1CF30EFA78CFC,
+        "glv_lambda": 0x1ED8C9E3EE45B84875020EEA10BAB47A8688231FF136628392FCFBFE630B58519D3A4D5BD879C1D4C5C7F45BB95B0608,
+        "glv_minus_b1": 0x706E83756048D046513EE92DF4188392689EC0FEA9EFBFFD,
+        "glv_b2": 0x124F9D65E2C965C89A6EDFF7B53ADB320992DCA36A1AB5D45,
+        "glv_g1_low": 0x24F9D65E2C965C89A6EDFF7B53ADB320992DCA36A1AB5D471DEA021D9BCB899E0209E3A8E9B2E219D7F02ECCD22AD27F,
+        "glv_g2": 0x706E83756048D046513EE92DF4188392689EC0FEA9EFBFFDCFF6AC6F097674C092697AA13ADF9D13033B6603E77D3BD8,
+        "field_mod_inv_2pow60": 0x061D41119039F8FF,
     },
     "CallebtcSecp384k1": {
         "repo": "https://github.com/callebtc/secp384k1",
@@ -60,6 +67,13 @@ PROFILES = {
         "inv_tail": 0x007B9849,
         "inv_tail_bits": 25,
         "nums_gen_tag": b"secp384k1 generator:2",
+        "glv_beta": 0x02AAA395B09700F3928AA57CAB67BE97120365C169D5AD0E8E409141EBE7417A3AE2E1AD5600A3B020D19BA6DDF2793D,
+        "glv_lambda": 0x9BE8188DAD3436D74956F329AD0C944F49B112C6432D62D77F98F61E215654BA19124379E9B489C46438BF2EB0950C9E,
+        "glv_minus_b1": 0x589296D11419B893CC2A8DF72F0B0F817A1E78F7064386A5,
+        "glv_b2": 0x1208634BD5EE0CA0BA56E60A73C5E3BE54A63A941DCFAFD3E,
+        "glv_g1_low": 0x208634BD5EE0CA0BA56E60A73C5E3BE54A63A941DCFAFD3FA90195AACA5373A8A7F7A4846CF1B28DB8E2E92E22AEC4B4,
+        "glv_g2": 0x589296D11419B893CC2A8DF72F0B0F817A1E78F7064386A58278744590E329A67F37EF7ADC72ED42055B165F78A37A92,
+        "field_mod_inv_2pow60": 0x0F2954B7E1117163,
     },
 }
 
@@ -266,6 +280,34 @@ def verify_profile(enum_name: str, cfg: dict, spec_source: str) -> None:
     y4 = pow(rhs4, (p + 1) // 4, p)
     require(pow(y4, 2, p) == rhs4, f"{enum_name}: expected x=4 cross-curve lift check to hold")
 
+    # Verify Stage 4 GLV endomorphism, short lattice basis, 576-bit Babai constants, and safegcd p^-1 mod 2^60
+    beta = cfg["glv_beta"]
+    lam = cfg["glv_lambda"]
+    minus_b1 = cfg["glv_minus_b1"]
+    b2 = cfg["glv_b2"]
+    a1 = b2 - minus_b1
+    b1 = -minus_b1
+    a2 = minus_b1
+    require(1 < beta < p and (beta * beta + beta + 1) % p == 0, f"{enum_name}: invalid GLV beta")
+    require(1 < lam < n and (lam * lam + lam + 1) % n == 0, f"{enum_name}: invalid GLV lambda")
+    require(0 < minus_b1 < (1 << 192), f"{enum_name}: glvMinusB1 out of 192-bit range")
+    require(0 < b2 < (1 << 193), f"{enum_name}: glvB2 out of 193-bit range")
+    require(ec_mul(lam, gen, p) == ((beta * gx) % p, gy), f"{enum_name}: phi(G) != [lambda]G")
+    require((a1 + b1 * lam) % n == 0 and (a2 + b2 * lam) % n == 0, f"{enum_name}: GLV lattice relation failed")
+    require(a1 * b2 - b1 * a2 == n, f"{enum_name}: GLV lattice determinant != n")
+    # Exact analytical bound including 576-bit Babai rounding error (|eps_i| < 0.5 + 2^-193):
+    require((abs(a1) + abs(a2)) // 2 + 2 < (1 << 192), f"{enum_name}: GLV |k1| bound >= 2^192")
+    require((abs(b1) + abs(b2)) // 2 + 2 < (1 << 192), f"{enum_name}: GLV |k2| bound >= 2^192")
+    expected_g1 = ((b2 << 576) + n // 2) // n
+    expected_g2 = ((minus_b1 << 576) + n // 2) // n
+    require(expected_g1 == (1 << 384) + cfg["glv_g1_low"], f"{enum_name}: glvG1Low mismatch")
+    require(expected_g2 == cfg["glv_g2"], f"{enum_name}: glvG2 mismatch")
+    require(0 < cfg["field_mod_inv_2pow60"] < (1 << 60), f"{enum_name}: fieldModInv2Pow60 out of 60-bit range")
+    require((p * cfg["field_mod_inv_2pow60"]) & ((1 << 60) - 1) == 1, f"{enum_name}: fieldModInv2Pow60 invalid")
+    # Verify Wuille half-delta divsteps2 bound for 384-bit moduli fits within 15 x 60 = 900 divsteps
+    wuille_bound_384 = (45907 * 384 + 26313) // 19929
+    require(wuille_bound_384 == 885 and 15 * 60 >= wuille_bound_384, f"{enum_name}: safegcd bound mismatch")
+
     # Verify EVERY field in CurveSpec.swift matches bit-for-bit
     block = parse_enum_block(spec_source, enum_name)
     require(parse_swift_string(block, "upstreamRepository") == cfg["repo"], f"{enum_name}: upstreamRepository mismatch")
@@ -290,6 +332,13 @@ def verify_profile(enum_name: str, cfg: dict, spec_source: str) -> None:
     require(parse_swift_int(block, "sqrtExponentTailBits") == cfg["sqrt_tail_bits"], f"{enum_name}: sqrtExponentTailBits mismatch")
     require(parse_swift_int(block, "inverseExponentTail") == cfg["inv_tail"], f"{enum_name}: inverseExponentTail mismatch")
     require(parse_swift_int(block, "inverseExponentTailBits") == cfg["inv_tail_bits"], f"{enum_name}: inverseExponentTailBits mismatch")
+    require(parse_swift_limbs(block, "glvBeta") == beta, f"{enum_name}: glvBeta mismatch")
+    require(parse_swift_limbs(block, "glvLambda") == lam, f"{enum_name}: glvLambda mismatch")
+    require(parse_swift_limbs(block, "glvMinusB1") == minus_b1, f"{enum_name}: glvMinusB1 mismatch")
+    require(parse_swift_limbs(block, "glvB2") == b2, f"{enum_name}: glvB2 mismatch")
+    require(parse_swift_limbs(block, "glvG1Low") == cfg["glv_g1_low"], f"{enum_name}: glvG1Low mismatch")
+    require(parse_swift_limbs(block, "glvG2") == cfg["glv_g2"], f"{enum_name}: glvG2 mismatch")
+    require(parse_swift_int(block, "fieldModInv2Pow60") == cfg["field_mod_inv_2pow60"], f"{enum_name}: fieldModInv2Pow60 mismatch")
 
 
 def main() -> int:
@@ -302,6 +351,7 @@ def main() -> int:
     print(
         "Verified RoasbeefSecp384k1 (b=7) and CallebtcSecp384k1 (b=10): "
         "40-round Miller-Rabin, Hasse uniqueness (h=1, h'=3), [n]G=inf, MOV>10^5, "
+        "GLV endomorphism/Babai lattice (<2^192), safegcd p^-1 mod 2^60 & 885/900 bound, "
         "and full field-by-field CurveSpec.swift parity."
     )
     return 0

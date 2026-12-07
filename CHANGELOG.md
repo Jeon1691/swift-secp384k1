@@ -5,6 +5,44 @@ All notable changes to `SwiftSecp384k1` are documented in this file.
 ## [Unreleased]
 
 ### Added
+- Stage 4 performance optimization and security review (hardened after dual
+  peer review by Claude & Codex):
+  - First-principles GLV endomorphism (`glvBeta`, `glvLambda`), short lattice
+    basis (`glvMinusB1`, `glvB2`), word-aligned 576-bit Babai rounding
+    constants (`glvG1Low`, `glvG2`), and `fieldModInv2Pow60` (`p^-1 mod 2^60`)
+    for both `RoasbeefSecp384k1` and `CallebtcSecp384k1`, independently verified
+    (including `< 2^192` Babai headroom and Wuille's 885/900 `divsteps2` bound)
+    by `scripts/verify-curve-params.py`
+  - Dedicated 21-mul squaring (`LimbArithmetic.squareFull`), bit-shift
+    `FieldElement.doubled()`, single-shift `multipliedBy8()`, strict-canonical
+    fast-path `subtracting()` / `reduceCanonicalLessThan2P()`, and true
+    `EFD dbl-2009-l` (`2M + 5S`) Jacobian doubling
+  - Pure Swift 5.9 `7 x 60`-bit Bernstein–Yang `safegcd` (`SafeGCD.swift`,
+    using custom `Int128Acc` with zero Swift-6-only `Int128` dependency):
+    fixed-iteration `inverseSafeGCDFixed()` (`15 x 60 = 900 >= 885` divsteps)
+    and explicit public-input `inversePublicVarTime()` / `inverseSafeGCDVar()`
+    (`trailingZeroBitCount` jumps + early exit on `g == 0`, **4.7×–5.7×** over
+    Fermat)
+  - 4-way GLV + `w`-NAF Strauss multi-scalar multiplication (`GLV.swift`:
+    `wG = 6` lazy thread-safe `GLVGeneratorTables`, `wP = 5` Montgomery
+    batch-affine on-the-fly tables via `withUnsafeTemporaryAllocation`,
+    explicitly typed `RawAffinePoint.affine(as:)`)
+  - Checked concrete profile specialization in `XOnlyPublicKey` (with cached
+    canonical `xBytes`) and `Schnorr.verify`, eliminating cross-module generic
+    witness dispatch (**2.95×–3.10×** true Stage 3 `92f14bb` → Stage 4 Release
+    speedup on `Schnorr.verify` to **`96.5–98.1 µs`**, **2.30×–2.36×** on
+    `XOnlyPublicKey.init` to **`6.0–6.1 µs`**)
+  - Standalone `Benchmarks/SwiftSecp384k1Benchmarks` package, WMO
+    `Benchmarks/Microbenchmarks/main.swift` (including verified `NonCanonical64`
+    and combined `7 x 56` lazy-normalization probes), `Benchmarks/run-benchmarks.sh`,
+    and `docs/benchmarks.md`
+  - Comprehensive differential and independent Python-oracle tests in
+    `Tests/SwiftSecp384k1Tests/Stage4OptimizationTests.swift` (covering `wP = 2...8`,
+    `±127` NAF boundaries, `2^382 - 1` carry-out, `(65, 64, -G)` cancellation
+    recovery, Babai boundary scalars, Fibonacci worst-case GCDs, and
+    `Set<XOnlyPublicKey>` hashing consistency)
+  - Explicit Stage 4 per-primitive timing classification in `docs/security.md`
+    and algorithmic provenance citations in `THIRD_PARTY_NOTICES.md`
 - Stage 3 pure-Swift FIPS 180-4 SHA-384 and experimental dual-profile Schnorr
   signature verification (hardened after dual peer review by Claude & Codex):
   - Internal profile-agnostic pure-Swift stdlib `SHA384` with stack-allocated

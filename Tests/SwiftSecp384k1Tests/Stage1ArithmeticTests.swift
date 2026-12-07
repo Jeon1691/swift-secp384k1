@@ -163,7 +163,7 @@ final class Stage1ArithmeticTests: XCTestCase {
             let neg = a.negated()
             let dbl = a.doubled()
             let sqr = a.squared()
-            let inv = a.inverse()
+            let inv = a.inversePublicVarTime()
 
             XCTAssertEqual(neg.bigEndianBytes, try Self.decodeHex48(item.neg))
             XCTAssertEqual(dbl.bigEndianBytes, try Self.decodeHex48(item.double))
@@ -296,7 +296,7 @@ final class Stage1ArithmeticTests: XCTestCase {
 
             XCTAssertEqual(fa.subtracting(fb).adding(fb), fa)
             XCTAssertEqual(fa.adding(fb).multiplied(by: fc), fa.multiplied(by: fc).adding(fb.multiplied(by: fc)))
-            if let inv = fa.inverse() {
+            if let inv = fa.inversePublicVarTime() {
                 XCTAssertEqual(fa.multiplied(by: inv), .one)
             } else {
                 XCTAssertTrue(fa.isZero)

@@ -126,28 +126,64 @@ public enum Schnorr<Profile: Secp384k1Profile>: Sendable {
         // Compute e = TaggedHash384(Profile.challengeTag, r || P.x || message) mod n.
         var hasher = SchnorrChallengePrefixCache.makeChallengeHasher(for: kind)
         hasher.update(signature.rBytes)
-        hasher.update(publicKey.rawRepresentation)
+        hasher.update(publicKey.xBytes)
         hasher.update(message)
         let digest = hasher.finalize()
-        let challenge = Scalar<Profile>(reducing48BigEndianBytes: digest)
 
-        // Compute R = [s]G + [-e mod n]P.
-        let rPoint = JacobianPoint<Profile>.linearCombinationGeneratorAndPoint(
-            generatorScalar: signature.s,
+        // Dispatch into compile-time specialized concrete profile code inside `SwiftSecp384k1`
+        // so external SwiftPM modules receive full WMO specialization (no generic witness dispatch),
+        // guarded by checked runtime profile identity so a mismatch can never cross profiles.
+        switch kind {
+        case .roasbeef:
+            return verifyEquationSpecialized(
+                signature: signature,
+                challengeDigest: digest,
+                publicKey: publicKey,
+                as: RoasbeefSecp384k1.self
+            )
+        case .callebtc:
+            return verifyEquationSpecialized(
+                signature: signature,
+                challengeDigest: digest,
+                publicKey: publicKey,
+                as: CallebtcSecp384k1.self
+            )
+        }
+    }
+
+    private static func verifyEquationSpecialized<ConcreteProfile: Secp384k1Profile>(
+        signature: SchnorrSignature<Profile>,
+        challengeDigest: [UInt8],
+        publicKey: XOnlyPublicKey<Profile>,
+        as _: ConcreteProfile.Type
+    ) -> Bool {
+        precondition(ConcreteProfile.self == Profile.self, "Profile specialization mismatch")
+        guard
+            let r = signature.r as? FieldElement<ConcreteProfile>,
+            let s = signature.s as? Scalar<ConcreteProfile>,
+            let point = publicKey.point as? AffinePoint<ConcreteProfile>
+        else {
+            preconditionFailure("Profile specialization type cast failed")
+        }
+        let challenge = Scalar<ConcreteProfile>(reducing48BigEndianBytes: challengeDigest)
+
+        // Compute R = [s]G + [-e mod n]P via 4-way GLV + w-NAF Strauss multi-scalar multiplication.
+        let rPoint = JacobianPoint<ConcreteProfile>.linearCombinationGLVStrauss(
+            generatorScalar: s,
             pointScalar: challenge.negated(),
-            point: publicKey.point
+            point: point
         )
 
         // Reject point at infinity (R.Z == 0) and early-reject wrong R.x before modular inversion.
-        guard !rPoint.isInfinity, rPoint.hasAffineX(signature.r) else {
+        guard !rPoint.isInfinity, rPoint.hasAffineX(r) else {
             return false
         }
 
-        // Convert to affine to check even R.y (re-checking affineR.x == signature.r as defense-in-depth).
+        // Convert to affine to check even R.y (re-checking affineR.x == r as defense-in-depth).
         guard let affineR = rPoint.toAffine() else {
             return false
         }
-        return affineR.hasEvenY && affineR.x == signature.r
+        return affineR.hasEvenY && affineR.x == r
     }
 
     /// Verifies a raw 96-byte signature over `message` under a validated ``XOnlyPublicKey``.

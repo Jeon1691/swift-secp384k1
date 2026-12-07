@@ -33,7 +33,7 @@ jobs:
         run: python3 scripts/check-vectors.py
       - name: First-party Swift coding standards (swift format lint --strict)
         run: |
-          find Sources Tests Fuzz/Sources Examples -name '*.swift' -not -path '*/.build/*' -print0 | sort -z | xargs -0 \
+          find Sources Tests Fuzz/Sources Examples Benchmarks/SwiftSecp384k1Benchmarks/Sources Benchmarks/Microbenchmarks -name '*.swift' -not -path '*/.build/*' -print0 | sort -z | xargs -0 \
             swift format lint --strict --configuration .swift-format
 
   macos:
@@ -51,8 +51,7 @@ jobs:
           xcodebuild -version
       - name: Build with strict concurrency
         run: swift build --only-use-versions-from-resolved-file -Xswiftc -strict-concurrency=complete -Xswiftc -warnings-as-errors
-      - name: Build library in Swift 6 language mode (Swift 6.0 lane)
-        if: matrix.image == 'swift:6.0-noble'
+      - name: Build library in Swift 6 language mode
         run: swift build --only-use-versions-from-resolved-file --target SwiftSecp384k1 -Xswiftc -swift-version -Xswiftc 6 -Xswiftc -warnings-as-errors
       - name: Run tests (Release, warnings-as-errors)
         run: swift test -c release -Xswiftc -strict-concurrency=complete -Xswiftc -warnings-as-errors
@@ -118,8 +117,7 @@ jobs:
         run: swift --version
       - name: Build with strict concurrency
         run: swift build --only-use-versions-from-resolved-file -Xswiftc -strict-concurrency=complete -Xswiftc -warnings-as-errors
-      - name: Build library in Swift 6 language mode (Swift 6.0 lane)
-        if: matrix.image == 'swift:6.0-noble'
+      - name: Build library in Swift 6 language mode
         run: swift build --only-use-versions-from-resolved-file --target SwiftSecp384k1 -Xswiftc -swift-version -Xswiftc 6 -Xswiftc -warnings-as-errors
       - name: Run tests (Release, warnings-as-errors)
         run: swift test -c release -Xswiftc -strict-concurrency=complete -Xswiftc -warnings-as-errors

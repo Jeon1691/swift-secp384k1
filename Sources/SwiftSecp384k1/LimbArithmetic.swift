@@ -88,10 +88,10 @@ enum LimbArithmetic {
 
     /// Selects `whenTrue` if `condition` is true, else `whenFalse`, via a source-level bitwise mask.
     ///
-    /// - Note: Stages 1-3 target public-input signature verification only; this helper expresses
-    ///   branch-free intent at the Swift source level and is **not** a compiler-verified
-    ///   constant-time guarantee for secret data (LLVM may still lower loads via operand-dependent
-    ///   address selection). Secret-input constant-time verification is deferred to Stage 4.
+    /// - Note: This library targets public-input signature verification only. While this helper
+    ///   expresses branch-free intent at the Swift source level (used by `Scalar`), Stage 4 field
+    ///   and multi-scalar verification paths intentionally use variable-time fast paths, and no
+    ///   LLVM assembly constant-time audit has been performed for secret data. See `docs/security.md`.
     static func conditionalSelect(
         if condition: Bool,
         _ whenTrue: UInt384Limbs,
@@ -124,6 +124,7 @@ enum LimbArithmetic {
     }
 
     /// Multiplies two 384-bit integers (`lhs * rhs`) into an exact 768-bit product.
+    @inline(__always)
     static func multiplyFull(_ lhs: UInt384Limbs, _ rhs: UInt384Limbs) -> UInt768Limbs {
         var out = UInt768Limbs.zero
 
@@ -200,6 +201,107 @@ enum LimbArithmetic {
         return out
     }
 
+    /// Computes the exact 768-bit square `x * x` using 21 `multipliedFullWidth` operations
+    /// (15 off-diagonal products doubled + 6 diagonal squares) instead of 36.
+    @inline(__always)
+    static func squareFull(_ x: UInt384Limbs) -> UInt768Limbs {
+        // Off-diagonal upper triangle T = sum_{0 <= i < j <= 5} x_i * x_j * 2^(64*(i+j)).
+        // Row i = 0 (j = 1..5) -> t1..t6
+        let (t1, r0c0) = mac(0, x.l0, x.l1, 0)
+        let (t2, r0c1) = mac(0, x.l0, x.l2, r0c0)
+        var (t3, r0c2) = mac(0, x.l0, x.l3, r0c1)
+        var (t4, r0c3) = mac(0, x.l0, x.l4, r0c2)
+        var (t5, r0c4) = mac(0, x.l0, x.l5, r0c3)
+        var t6 = r0c4
+
+        // Row i = 1 (j = 2..5) -> t3..t7
+        let r1c0: UInt64
+        let r1c1: UInt64
+        let r1c2: UInt64
+        let r1c3: UInt64
+        (t3, r1c0) = mac(t3, x.l1, x.l2, 0)
+        (t4, r1c1) = mac(t4, x.l1, x.l3, r1c0)
+        (t5, r1c2) = mac(t5, x.l1, x.l4, r1c1)
+        (t6, r1c3) = mac(t6, x.l1, x.l5, r1c2)
+        var t7 = r1c3
+
+        // Row i = 2 (j = 3..5) -> t5..t8
+        let r2c0: UInt64
+        let r2c1: UInt64
+        let r2c2: UInt64
+        (t5, r2c0) = mac(t5, x.l2, x.l3, 0)
+        (t6, r2c1) = mac(t6, x.l2, x.l4, r2c0)
+        (t7, r2c2) = mac(t7, x.l2, x.l5, r2c1)
+        var t8 = r2c2
+
+        // Row i = 3 (j = 4..5) -> t7..t9
+        let r3c0: UInt64
+        let r3c1: UInt64
+        (t7, r3c0) = mac(t7, x.l3, x.l4, 0)
+        (t8, r3c1) = mac(t8, x.l3, x.l5, r3c0)
+        var t9 = r3c1
+
+        // Row i = 4 (j = 5) -> t9..t10
+        let t10: UInt64
+        (t9, t10) = mac(t9, x.l4, x.l5, 0)
+
+        // Double the off-diagonal sum: 2 * T -> w1..w11 (w0 = 0).
+        var w1 = t1 << 1
+        var w2 = (t2 << 1) | (t1 >> 63)
+        var w3 = (t3 << 1) | (t2 >> 63)
+        var w4 = (t4 << 1) | (t3 >> 63)
+        var w5 = (t5 << 1) | (t4 >> 63)
+        var w6 = (t6 << 1) | (t5 >> 63)
+        var w7 = (t7 << 1) | (t6 >> 63)
+        var w8 = (t8 << 1) | (t7 >> 63)
+        var w9 = (t9 << 1) | (t8 >> 63)
+        var w10 = (t10 << 1) | (t9 >> 63)
+        var w11 = t10 >> 63
+
+        // Add the 6 diagonal squares x_i^2 * 2^(128*i).
+        let d0 = x.l0.multipliedFullWidth(by: x.l0)
+        let w0 = d0.low
+        var carry: UInt64
+        (w1, carry) = adc(w1, d0.high, 0)
+
+        let d1 = x.l1.multipliedFullWidth(by: x.l1)
+        (w2, carry) = adc(w2, d1.low, carry)
+        (w3, carry) = adc(w3, d1.high, carry)
+
+        let d2 = x.l2.multipliedFullWidth(by: x.l2)
+        (w4, carry) = adc(w4, d2.low, carry)
+        (w5, carry) = adc(w5, d2.high, carry)
+
+        let d3 = x.l3.multipliedFullWidth(by: x.l3)
+        (w6, carry) = adc(w6, d3.low, carry)
+        (w7, carry) = adc(w7, d3.high, carry)
+
+        let d4 = x.l4.multipliedFullWidth(by: x.l4)
+        (w8, carry) = adc(w8, d4.low, carry)
+        (w9, carry) = adc(w9, d4.high, carry)
+
+        let d5 = x.l5.multipliedFullWidth(by: x.l5)
+        (w10, carry) = adc(w10, d5.low, carry)
+        (w11, carry) = adc(w11, d5.high, carry)
+        assert(carry == 0)
+
+        return UInt768Limbs(
+            w0: w0,
+            w1: w1,
+            w2: w2,
+            w3: w3,
+            w4: w4,
+            w5: w5,
+            w6: w6,
+            w7: w7,
+            w8: w8,
+            w9: w9,
+            w10: w10,
+            w11: w11
+        )
+    }
+
+    @inline(__always)
     private static func accumulateRow(
         factor: UInt64,
         rhs: UInt384Limbs,

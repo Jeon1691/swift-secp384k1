@@ -7,7 +7,8 @@
 /// `Profile.arithmetic.fieldFoldConstant` (`c < 2^28`) and is completely separate from
 /// `Scalar<Profile>`'s 193-bit complement reduction.
 ///
-/// - Note: Stages 1-3 target public verification inputs only (not constant-time for secret data).
+/// - Note: Public-input verification only (variable-time carry/borrow fast paths and variable-time
+///   `safegcd` inversion; must **not** be used on secret data without a dedicated constant-time layer).
 struct FieldElement<Profile: Secp384k1Profile>: Equatable, Hashable, Sendable {
     let limbs: UInt384Limbs
 
@@ -36,12 +37,17 @@ struct FieldElement<Profile: Secp384k1Profile>: Equatable, Hashable, Sendable {
         Self(canonical: Profile.arithmetic.generatorY)
     }
 
+    /// Endomorphism cube root of unity `beta mod p` (`phi(x, y) = (beta * x, y)`).
+    static var glvBeta: Self {
+        Self(canonical: Profile.arithmetic.glvBeta)
+    }
+
     private static var foldConstantLimbs: UInt384Limbs {
         UInt384Limbs(l0: Profile.arithmetic.fieldFoldConstant, l1: 0, l2: 0, l3: 0, l4: 0, l5: 0)
     }
 
     /// Creates a field element from limbs already proven to lie in `[0, p - 1]`.
-    private init(canonical limbs: UInt384Limbs) {
+    init(canonical limbs: UInt384Limbs) {
         assert(limbs.isLessThan(Profile.arithmetic.fieldModulus))
         self.limbs = limbs
     }
@@ -84,29 +90,63 @@ struct FieldElement<Profile: Secp384k1Profile>: Equatable, Hashable, Sendable {
     }
 
     /// Returns `(self + other) mod p` in canonical `[0, p - 1]`.
+    @inline(__always)
     func adding(_ other: Self) -> Self {
         let (sum, carry) = LimbArithmetic.add(limbs, other.limbs)
         return Self.reduceCanonicalLessThan2P(sum, carry: carry)
     }
 
     /// Returns `(self - other) mod p` in canonical `[0, p - 1]`.
+    @inline(__always)
     func subtracting(_ other: Self) -> Self {
         let (diff, borrow) = LimbArithmetic.subtract(limbs, other.limbs)
+        if borrow == 0 {
+            return Self(canonical: diff)
+        }
         // When borrow == 1, diff == self - other + 2^384 == (self - other + p) + c >= c + 1,
         // so subtracting c cannot borrow and lands strictly in [1, p - 1].
         let (adjusted, adjustBorrow) = LimbArithmetic.subtract(diff, Self.foldConstantLimbs)
-        assert(borrow == 0 || adjustBorrow == 0)
-        return Self(canonical: LimbArithmetic.conditionalSelect(if: borrow != 0, adjusted, diff))
+        assert(adjustBorrow == 0)
+        return Self(canonical: adjusted)
     }
 
     /// Returns `(-self) mod p` in canonical `[0, p - 1]`.
+    @inline(__always)
     func negated() -> Self {
         Self.zero.subtracting(self)
     }
 
     /// Returns `(2 * self) mod p` in canonical `[0, p - 1]`.
+    @inline(__always)
     func doubled() -> Self {
-        adding(self)
+        let shifted = UInt384Limbs(
+            l0: limbs.l0 << 1,
+            l1: (limbs.l1 << 1) | (limbs.l0 >> 63),
+            l2: (limbs.l2 << 1) | (limbs.l1 >> 63),
+            l3: (limbs.l3 << 1) | (limbs.l2 >> 63),
+            l4: (limbs.l4 << 1) | (limbs.l3 >> 63),
+            l5: (limbs.l5 << 1) | (limbs.l4 >> 63)
+        )
+        return Self.reduceCanonicalLessThan2P(shifted, carry: limbs.l5 >> 63)
+    }
+
+    /// Returns `(8 * self) mod p` in canonical `[0, p - 1]` using a single 3-bit shift + Crandall fold.
+    @inline(__always)
+    func multipliedBy8() -> Self {
+        let shifted = UInt384Limbs(
+            l0: limbs.l0 << 3,
+            l1: (limbs.l1 << 3) | (limbs.l0 >> 61),
+            l2: (limbs.l2 << 3) | (limbs.l1 >> 61),
+            l3: (limbs.l3 << 3) | (limbs.l2 >> 61),
+            l4: (limbs.l4 << 3) | (limbs.l3 >> 61),
+            l5: (limbs.l5 << 3) | (limbs.l4 >> 61)
+        )
+        // topBits <= 7 and foldConstant < 2^28 => folded < 2^31, shifted + folded < 2^384 + 2^31 < 2p.
+        let topBits = limbs.l5 >> 61
+        let foldConstant = Profile.arithmetic.fieldFoldConstant
+        let folded = UInt384Limbs(l0: topBits &* foldConstant, l1: 0, l2: 0, l3: 0, l4: 0, l5: 0)
+        let (sum, carry) = LimbArithmetic.add(shifted, folded)
+        return Self.reduceCanonicalLessThan2P(sum, carry: carry)
     }
 
     /// Returns `(self * small) mod p` for small unsigned multipliers (`small <= UInt32.max`, i.e. `< 2^32`).
@@ -120,14 +160,16 @@ struct FieldElement<Profile: Secp384k1Profile>: Equatable, Hashable, Sendable {
     }
 
     /// Returns `(self * other) mod p` in canonical `[0, p - 1]`.
+    @inline(__always)
     func multiplied(by other: Self) -> Self {
         let product = LimbArithmetic.multiplyFull(limbs, other.limbs)
         return Self.reduceWide(product)
     }
 
-    /// Returns `(self * self) mod p` in canonical `[0, p - 1]`.
+    /// Returns `(self * self) mod p` in canonical `[0, p - 1]` using dedicated 21-mul squaring.
+    @inline(__always)
     func squared() -> Self {
-        multiplied(by: self)
+        Self.reduceWide(LimbArithmetic.squareFull(limbs))
     }
 
     /// Returns `self^(2^count) mod p`.
@@ -140,11 +182,20 @@ struct FieldElement<Profile: Secp384k1Profile>: Equatable, Hashable, Sendable {
         return result
     }
 
+    /// Public-input variable-time modular inverse modulo `p`, returning `nil` for `.zero`.
+    ///
+    /// Delegates to Bernstein-Yang `safegcd` (`inverseSafeGCDVar()`) and **must only be called on
+    /// public verification coordinates** (execution time depends on input bit patterns and iteration
+    /// count). See `inverseSafeGCDFixed()` and `inverseFermat()` for fixed-iteration alternatives.
+    func inversePublicVarTime() -> Self? {
+        inverseSafeGCDVar()
+    }
+
     /// Reference modular inverse via Fermat's Little Theorem: `self^(p - 2) mod p`.
     ///
     /// Returns `nil` for `.zero` so callers (such as Jacobian-to-affine conversion) cannot
     /// accidentally treat `Z == 0` as a finite coordinate.
-    func inverse() -> Self? {
+    func inverseFermat() -> Self? {
         if isZero {
             return nil
         }
@@ -208,6 +259,7 @@ struct FieldElement<Profile: Secp384k1Profile>: Equatable, Hashable, Sendable {
     }
 
     /// Reduces a 768-bit product modulo `p = 2^384 - c` (`c < 2^28`) into canonical `[0, p - 1]`.
+    @inline(__always)
     private static func reduceWide(_ product: UInt768Limbs) -> Self {
         let foldConstant = Profile.arithmetic.fieldFoldConstant
 
@@ -227,9 +279,18 @@ struct FieldElement<Profile: Secp384k1Profile>: Equatable, Hashable, Sendable {
     }
 
     /// Reduces any 385-bit value `limbs + carry * 2^384 < 2p` into canonical `[0, p - 1]`.
+    @inline(__always)
     private static func reduceCanonicalLessThan2P(_ limbs: UInt384Limbs, carry: UInt64) -> Self {
+        // Because p = 2^384 - c (c < 2^28), limbs.l5 == UInt64.max occurs with probability 2^-64
+        // when carry == 0. Skipping the redundant second 6-limb addition keeps strict [0, p - 1]
+        // canonical form while matching non-canonical throughput on public verification inputs.
+        if carry == 0 && limbs.l5 != UInt64.max {
+            return Self(canonical: limbs)
+        }
         let (plusC, overflow) = LimbArithmetic.add(limbs, foldConstantLimbs)
-        let shouldSubtractP = (carry | overflow) != 0
-        return Self(canonical: LimbArithmetic.conditionalSelect(if: shouldSubtractP, plusC, limbs))
+        if (carry | overflow) != 0 {
+            return Self(canonical: plusC)
+        }
+        return Self(canonical: limbs)
     }
 }

@@ -12,6 +12,7 @@
 ///   (such as `x = 4`), keys from one profile cannot be passed to APIs expecting the other.
 public struct XOnlyPublicKey<Profile: Secp384k1Profile>: Equatable, Hashable, Sendable {
     let point: AffinePoint<Profile>
+    let xBytes: [UInt8]
 
     /// Parses and validates a 48-byte big-endian x-only public key for `Profile`.
     ///
@@ -21,14 +22,16 @@ public struct XOnlyPublicKey<Profile: Secp384k1Profile>: Equatable, Hashable, Se
     ///   - ``SwiftSecp384k1Error/fieldElementOutOfRange`` if `int_be(bytes) >= p`.
     ///   - ``SwiftSecp384k1Error/publicKeyNotOnCurve`` if `x^3 + b` has no square root modulo `p`.
     public init<Bytes: Collection>(rawRepresentation bytes: Bytes) throws where Bytes.Element == UInt8 {
-        guard Profile.verifiedKind != nil else {
+        guard let kind = Profile.verifiedKind else {
             throw SwiftSecp384k1Error.unsupportedProfile
         }
         let x = try FieldElement<Profile>(bigEndianBytes: bytes)
-        guard let lifted = AffinePoint<Profile>.liftX(x) else {
+        guard let lifted = Self.liftXSpecialized(x.limbs, kind: kind) else {
             throw SwiftSecp384k1Error.publicKeyNotOnCurve
         }
         self.point = lifted
+        self.xBytes = x.bigEndianBytes
+        assert(self.xBytes == self.point.x.bigEndianBytes)
     }
 
     /// Validates that a canonical field element `xCoordinate` lifts to a point on `Profile`'s curve.
@@ -37,23 +40,60 @@ public struct XOnlyPublicKey<Profile: Secp384k1Profile>: Equatable, Hashable, Se
     ///   - ``SwiftSecp384k1Error/unsupportedProfile`` if `Profile` is not a library-verified built-in profile.
     ///   - ``SwiftSecp384k1Error/publicKeyNotOnCurve`` if `x^3 + b` has no square root modulo `p`.
     public init(xCoordinate: CanonicalFieldBytes<Profile>) throws {
-        guard Profile.verifiedKind != nil else {
+        guard let kind = Profile.verifiedKind else {
             throw SwiftSecp384k1Error.unsupportedProfile
         }
         let x = FieldElement<Profile>(xCoordinate)
-        guard let lifted = AffinePoint<Profile>.liftX(x) else {
+        guard let lifted = Self.liftXSpecialized(x.limbs, kind: kind) else {
             throw SwiftSecp384k1Error.publicKeyNotOnCurve
         }
         self.point = lifted
+        self.xBytes = xCoordinate.bytes
+        assert(self.xBytes == self.point.x.bigEndianBytes)
     }
 
     /// Canonical 48-byte big-endian x-only public key encoding.
     public var rawRepresentation: [UInt8] {
-        point.x.bigEndianBytes
+        xBytes
     }
 
     /// Profile-bound canonical x-coordinate bytes of this validated public key.
     public var xCoordinate: CanonicalFieldBytes<Profile> {
-        CanonicalFieldBytes(uncheckedCanonicalBytes: point.x.bigEndianBytes)
+        CanonicalFieldBytes(uncheckedCanonicalBytes: xBytes)
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.point == rhs.point
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(point.x.limbs)
+    }
+
+    /// Dispatches `liftX` to compile-time specialized concrete profile code inside `SwiftSecp384k1`
+    /// so external SwiftPM modules avoid unspecialized generic witness-table dispatch, using checked
+    /// type casts so a profile-dispatch mismatch can never silently re-tag coordinates in Release.
+    private static func liftXSpecialized(
+        _ xLimbs: UInt384Limbs,
+        kind: CurveProfileKind
+    ) -> AffinePoint<Profile>? {
+        switch kind {
+        case .roasbeef:
+            guard let lifted = AffinePoint<RoasbeefSecp384k1>.liftX(FieldElement(canonical: xLimbs)) else {
+                return nil
+            }
+            guard let typed = lifted as? AffinePoint<Profile> else {
+                preconditionFailure("Profile specialization mismatch for RoasbeefSecp384k1")
+            }
+            return typed
+        case .callebtc:
+            guard let lifted = AffinePoint<CallebtcSecp384k1>.liftX(FieldElement(canonical: xLimbs)) else {
+                return nil
+            }
+            guard let typed = lifted as? AffinePoint<Profile> else {
+                preconditionFailure("Profile specialization mismatch for CallebtcSecp384k1")
+            }
+            return typed
+        }
     }
 }

@@ -1,0 +1,122 @@
+# Benchmarks (Stage 4 Optimization & Evaluation)
+
+This document records the Swift Release (`-O -whole-module-optimization`)
+benchmarks for Stage 4 optimizations in `SwiftSecp384k1`, evaluated
+individually against canonical Stage 3 reference paths and end-to-end against
+the committed Stage 3 baseline (`92f14bb`).
+
+## Methodology & Reproducibility
+
+- **Hardware / Toolchain:** Apple Silicon (`arm64`), macOS, Apple Swift `6.4.2`
+  (Xcode `27.2`).
+- **Workload:** 4 distinct Stage 3 valid Schnorr vectors (`deterministic-0`
+  through `deterministic-3`) rotated per iteration, with every iteration's
+  output folded into a `UInt64` sink to prevent loop-invariant code motion or
+  dead-code elimination.
+- **Statistics:** CPU warmup followed by **5 repeated rounds**; tables report
+  the **median** (with `min`–`max` spread).
+- **Reproduce locally:**
+
+```sh
+./Benchmarks/run-benchmarks.sh
+```
+
+## 1. End-to-End Public API: True Stage 3 (`92f14bb`) vs Stage 4 (SwiftPM `-c release`)
+
+Measured across the SwiftPM package boundary using the standalone
+`Benchmarks/SwiftSecp384k1Benchmarks` executable (4 rotated vectors, 5 rounds):
+
+| Profile | Operation | Stage 3 (`92f14bb`) Median | Stage 4 Median (min–max) | Throughput | Speedup |
+| --- | --- | --- | --- | --- | --- |
+| `RoasbeefSecp384k1` | `XOnlyPublicKey.init` (`liftX` + sqrt) | `13.8 µs` (`72,419 ops/s`) | **`6.0 µs`** (`6.0–6.6 µs`) | `165,989 ops/s` | **2.30×** |
+| `RoasbeefSecp384k1` | `SchnorrSignature.init` (parse 96B) | `0.1 µs` (`9.60M ops/s`) | **`0.1 µs`** (`0.1–0.1 µs`) | `9.75M ops/s` | 1.02× |
+| `RoasbeefSecp384k1` | `Schnorr.verify` (parsed valid) | `289.3 µs` (`3,457 ops/s`) | **`98.1 µs`** (`96.3–113.5 µs`) | `10,197 ops/s` | **2.95×** |
+| `RoasbeefSecp384k1` | `Schnorr.verify` (parsed invalid / early reject) | `301.7 µs` (`3,315 ops/s`) | **`100.0 µs`** (`96.0–116.8 µs`) | `9,995 ops/s` | **3.02×** |
+| `RoasbeefSecp384k1` | `Schnorr.verify` (one-shot raw/raw valid) | `314.8 µs` (`3,176 ops/s`) | **`103.0 µs`** (`102.3–105.6 µs`) | `9,705 ops/s` | **3.06×** |
+| `CallebtcSecp384k1` | `XOnlyPublicKey.init` (`liftX` + sqrt) | `14.4 µs` (`69,622 ops/s`) | **`6.1 µs`** (`6.1–6.3 µs`) | `162,958 ops/s` | **2.36×** |
+| `CallebtcSecp384k1` | `SchnorrSignature.init` (parse 96B) | `0.1 µs` (`9.60M ops/s`) | **`0.1 µs`** (`0.1–0.1 µs`) | `9.79M ops/s` | 1.02× |
+| `CallebtcSecp384k1` | `Schnorr.verify` (parsed valid) | `299.1 µs` (`3,344 ops/s`) | **`96.5 µs`** (`94.7–96.9 µs`) | `10,366 ops/s` | **3.10×** |
+| `CallebtcSecp384k1` | `Schnorr.verify` (parsed invalid / early reject) | `270.9 µs` (`3,691 ops/s`) | **`95.5 µs`** (`94.8–98.6 µs`) | `10,468 ops/s` | **2.84×** |
+| `CallebtcSecp384k1` | `Schnorr.verify` (one-shot raw/raw valid) | `310.7 µs` (`3,219 ops/s`) | **`102.4 µs`** (`102.2–116.1 µs`) | `9,763 ops/s` | **3.03×** |
+
+## 2. Individual Optimization Micro-Benchmarks (`swiftc -O -whole-module-optimization`)
+
+### 2.1 Dedicated 21-Mul Field Squaring (`LimbArithmetic.squareFull`)
+
+| Profile | `FieldElement.multiplied(by: self)` (36 muls) | `FieldElement.squared()` (`squareFull`, 21 muls) | Speedup | Adopted |
+| --- | --- | --- | --- | --- |
+| `RoasbeefSecp384k1` | `23.5 ns` (`21.8–27.5 ns`) | **`16.0 ns`** (`15.8–19.3 ns`) | **1.47×** | Yes |
+| `CallebtcSecp384k1` | `24.0 ns` (`22.5–25.5 ns`) | **`16.5 ns`** (`16.1–18.4 ns`) | **1.45×** | Yes |
+
+### 2.2 Bernstein–Yang `safegcd` Modular Inversion (8 Rotated Public Inputs)
+
+Pure Swift 5.9 `7 x 60`-bit signed limbs (`Int128Acc` two's-complement 128-bit
+accumulator, zero `Int128` dependency) using `delta = 1/2` (`divsteps2`) with
+Wuille's proven tight 384-bit bound `floor((45907 * 384 + 26313) / 19929) = 885 <= 15 * 60 = 900`:
+
+| Profile | `inverseFermat()` (Stage 4 `squareFull`) | `inverseSafeGCDFixed()` (15×60=900) | `inverseSafeGCDVar()` (`ctz` + early exit) | `Var` vs Fermat | Adopted |
+| --- | --- | --- | --- | --- | --- |
+| `RoasbeefSecp384k1` | `6.4 µs` | `2.0 µs` (`3.13×`) | **`1.1 µs`** (`0.99–1.6 µs`) | **5.70×** | `inversePublicVarTime()` |
+| `CallebtcSecp384k1` | `6.9 µs` | `2.6 µs` (`2.63×`) | **`1.5 µs`** (`1.1–1.8 µs`) | **4.71×** | `inversePublicVarTime()` |
+
+*(Compared against Stage 3's multiply-based `inverseFermat` at `~13.5 µs`,
+`inverseSafeGCDVar()` is **~9×–12×** faster.)*
+
+### 2.3 4-Way GLV Endomorphism + `w`-NAF Strauss Multi-Scalar Multiplication
+
+Evaluated across 4 rotated real Schnorr `(s, -e mod n, P)` tuples using 576-bit
+word-aligned Babai rounding (`|k1|, |k2| < 2^192` proven analytically for both
+profiles), precomputed affine `wG = 6` tables (`16` points each for `G` and
+`phi(G)`), and on-the-fly Montgomery batch-affine `P` / `phi(P)` tables:
+
+| Method | `RoasbeefSecp384k1` Median | `CallebtcSecp384k1` Median | vs 1-bit Shamir (Stage 4 field) | vs 2× `scalarMultiply` |
+| --- | --- | --- | --- | --- |
+| 2× `scalarMultiply` (separate) | `272.2 µs` | `258.6 µs` | `0.60×` | `1.00×` |
+| 1-bit Shamir (on Stage 4 field) | `162.1 µs` | `157.1 µs` | `1.00×` | `1.66×` |
+| 4-way GLV-Strauss (`wG=6, wP=3`) | `82.2 µs` | `79.5 µs` | `1.97×` | `3.28×` |
+| 4-way GLV-Strauss (`wG=6, wP=4`) | `88.8 µs` | `73.3 µs` | `1.83×–2.14×` | `3.07×–3.53×` |
+| **4-way GLV-Strauss (`wG=6, wP=5`, default)** | **`80.3 µs`** | **`72.1 µs`** | **2.02×–2.18×** | **3.39×–3.58×** |
+| 4-way GLV-Strauss (`wG=6, wP=6`) | `101.2 µs` | `73.8 µs` | `1.60×–2.13×` | `2.69×–3.50×` |
+
+In-tree WMO end-to-end `Schnorr.verify` (isolating GLV + SafeGCD on top of the
+Stage 4 field layer):
+- `RoasbeefSecp384k1`: `173.4 µs` → **`93.7 µs`** (**1.85×** algorithmic speedup on top of the field/specialization speedup)
+- `CallebtcSecp384k1`: `160.9 µs` → **`73.7 µs`** (**2.18×** algorithmic speedup on top of the field/specialization speedup)
+
+### 2.4 Deferred Field Normalization & Redundant Limb Representation Evaluation
+
+Both deferred-normalization strategies were verified bit-for-bit against
+canonical `JacobianPoint.doubled()` (`EFD dbl-2009-l`, `2M + 5S`) over 50,000
+chained doublings:
+
+| Strategy | `RoasbeefSecp384k1` `dbl-2009-l` | `CallebtcSecp384k1` `dbl-2009-l` | vs Canonical `6x64` | Adopted? |
+| --- | --- | --- | --- | --- |
+| **Canonical `FieldElement` (`6 x UInt64`, fast-path `< p`)** | `269.1 ns` | `256.3 ns` | `1.00×` | **Yes (default)** |
+| `NonCanonical64` (`6 x UInt64` in `[0, 2^384 - 1]`, deferred `< p`) | `248.8 ns` | `240.1 ns` | `1.07×–1.08×` | **No** |
+| Combined `7 x 56`-bit limb representation + lazy normalization (`49-mul` Comba) | `179.8 ns` | `175.9 ns` | `1.46×–1.50×` | **Deferred** |
+
+**Decision rationale:**
+1. **`NonCanonical64` (`[0, 2^384 - 1]`)** yields only `1.07×–1.08×` over
+   strict-canonical `FieldElement` (whose `carry == 0 && l5 != .max` fast path
+   already skips the second 6-limb reduction with probability `1 - 2^-64`), not
+   justifying weakening the `[0, p - 1]` canonical invariant or risking
+   `0 ≡ p` aliasing bugs.
+2. **Combined `7 x 56`-bit redundant limbs + lazy normalization** (which also
+   changes multiplication structure to 128-bit single-carry Comba accumulation)
+   gives a verified **`1.46×–1.50×`** doubling speedup, but requires manually
+   proven subtraction `biasMultiple` values and magnitude-bound invariants on
+   every operation (comparable to `libsecp256k1`'s `VERIFY_CHECK(magnitude)`
+   framework). Because `SwiftSecp384k1` already achieves `>10,000` single-threaded
+   384-bit Schnorr verifications/sec in strict-canonical pure Swift with zero
+   magnitude-overflow surface, `7 x 56` lazy limbs are intentionally deferred
+   unless future batch verification or signing workloads justify the added
+   invariant complexity.
+
+### 2.5 Concrete Profile Specialization Across SwiftPM Module Boundaries
+
+Dispatching public entry points (`XOnlyPublicKey.init`, `Schnorr.verify`) via
+`Profile.verifiedKind` into concrete `RoasbeefSecp384k1` / `CallebtcSecp384k1`
+specializations (guarded by checked runtime type casts) eliminated cross-module
+generic witness-table overhead, reducing external-consumer `Schnorr.verify`
+latency from `~185 µs` to **`96.5–98.1 µs`** and `XOnlyPublicKey.init` from
+`~14.4 µs` to **`6.0–6.1 µs`**.

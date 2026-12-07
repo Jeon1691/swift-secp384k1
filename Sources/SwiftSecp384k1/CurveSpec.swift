@@ -205,6 +205,20 @@ struct CurveArithmeticParameters: Equatable, Hashable, Sendable {
     let sqrtExponentTailBits: Int
     let inverseExponentTail: UInt32
     let inverseExponentTailBits: Int
+    /// Cube root of unity `beta mod p` (`beta^2 + beta + 1 == 0 mod p`, `phi(x, y) = (beta * x, y)`).
+    let glvBeta: UInt384Limbs
+    /// Corresponding endomorphism eigenvalue `lambda mod n` (`phi(P) == [lambda]P`).
+    let glvLambda: UInt384Limbs
+    /// Short GLV lattice constant `-b1 == a2 > 0` (`< 2^192`).
+    let glvMinusB1: UInt384Limbs
+    /// Short GLV lattice constant `b2 == a1 + a2 > 0` (`< 2^193`).
+    let glvB2: UInt384Limbs
+    /// Low 384 bits of 576-bit Babai constant `g1 = round(2^576 * b2 / n) = 2^384 + glvG1Low`.
+    let glvG1Low: UInt384Limbs
+    /// 576-bit Babai constant `g2 = round(2^576 * (-b1) / n) < 2^384`.
+    let glvG2: UInt384Limbs
+    /// Modular inverse `p^-1 mod 2^60` used by 60-step batched Bernstein-Yang `safegcd`.
+    let fieldModInv2Pow60: UInt64
 }
 
 /// Internal metadata and arithmetic parameters for a single 384-bit `j = 0` curve profile.
@@ -440,7 +454,56 @@ public enum RoasbeefSecp384k1: Secp384k1InternalProfile {
         sqrtExponentTail: 0x00a5_41c0,
         sqrtExponentTailBits: 26,
         inverseExponentTail: 0x0295_06fd,
-        inverseExponentTailBits: 28
+        inverseExponentTailBits: 28,
+        glvBeta: UInt384Limbs(
+            l0: 0x47a1_cf30_efa7_8cfc,
+            l1: 0x4b1a_c1a1_7616_e576,
+            l2: 0x44a1_78f2_7282_f01b,
+            l3: 0x82ba_2e5a_7fa3_ed0d,
+            l4: 0x5292_100c_f31e_330d,
+            l5: 0x7096_ecce_fa20_57c8
+        ),
+        glvLambda: UInt384Limbs(
+            l0: 0xc5c7_f45b_b95b_0608,
+            l1: 0x9d3a_4d5b_d879_c1d4,
+            l2: 0x92fc_fbfe_630b_5851,
+            l3: 0x8688_231f_f136_6283,
+            l4: 0x7502_0eea_10ba_b47a,
+            l5: 0x1ed8_c9e3_ee45_b848
+        ),
+        glvMinusB1: UInt384Limbs(
+            l0: 0x689e_c0fe_a9ef_bffd,
+            l1: 0x513e_e92d_f418_8392,
+            l2: 0x706e_8375_6048_d046,
+            l3: 0x0000_0000_0000_0000,
+            l4: 0x0000_0000_0000_0000,
+            l5: 0x0000_0000_0000_0000
+        ),
+        glvB2: UInt384Limbs(
+            l0: 0x992d_ca36_a1ab_5d45,
+            l1: 0xa6ed_ff7b_53ad_b320,
+            l2: 0x24f9_d65e_2c96_5c89,
+            l3: 0x0000_0000_0000_0001,
+            l4: 0x0000_0000_0000_0000,
+            l5: 0x0000_0000_0000_0000
+        ),
+        glvG1Low: UInt384Limbs(
+            l0: 0xd7f0_2ecc_d22a_d27f,
+            l1: 0x0209_e3a8_e9b2_e219,
+            l2: 0x1dea_021d_9bcb_899e,
+            l3: 0x992d_ca36_a1ab_5d47,
+            l4: 0xa6ed_ff7b_53ad_b320,
+            l5: 0x24f9_d65e_2c96_5c89
+        ),
+        glvG2: UInt384Limbs(
+            l0: 0x033b_6603_e77d_3bd8,
+            l1: 0x9269_7aa1_3adf_9d13,
+            l2: 0xcff6_ac6f_0976_74c0,
+            l3: 0x689e_c0fe_a9ef_bffd,
+            l4: 0x513e_e92d_f418_8392,
+            l5: 0x706e_8375_6048_d046
+        ),
+        fieldModInv2Pow60: 0x061d_4111_9039_f8ff
     )
 
     static let parameters = CurveParameters(
@@ -529,7 +592,56 @@ public enum CallebtcSecp384k1: Secp384k1InternalProfile {
         sqrtExponentTail: 0x001e_e613,
         sqrtExponentTailBits: 23,
         inverseExponentTail: 0x007b_9849,
-        inverseExponentTailBits: 25
+        inverseExponentTailBits: 25,
+        glvBeta: UInt384Limbs(
+            l0: 0x20d1_9ba6_ddf2_793d,
+            l1: 0x3ae2_e1ad_5600_a3b0,
+            l2: 0x8e40_9141_ebe7_417a,
+            l3: 0x1203_65c1_69d5_ad0e,
+            l4: 0x928a_a57c_ab67_be97,
+            l5: 0x02aa_a395_b097_00f3
+        ),
+        glvLambda: UInt384Limbs(
+            l0: 0x6438_bf2e_b095_0c9e,
+            l1: 0x1912_4379_e9b4_89c4,
+            l2: 0x7f98_f61e_2156_54ba,
+            l3: 0x49b1_12c6_432d_62d7,
+            l4: 0x4956_f329_ad0c_944f,
+            l5: 0x9be8_188d_ad34_36d7
+        ),
+        glvMinusB1: UInt384Limbs(
+            l0: 0x7a1e_78f7_0643_86a5,
+            l1: 0xcc2a_8df7_2f0b_0f81,
+            l2: 0x5892_96d1_1419_b893,
+            l3: 0x0000_0000_0000_0000,
+            l4: 0x0000_0000_0000_0000,
+            l5: 0x0000_0000_0000_0000
+        ),
+        glvB2: UInt384Limbs(
+            l0: 0x4a63_a941_dcfa_fd3e,
+            l1: 0xa56e_60a7_3c5e_3be5,
+            l2: 0x2086_34bd_5ee0_ca0b,
+            l3: 0x0000_0000_0000_0001,
+            l4: 0x0000_0000_0000_0000,
+            l5: 0x0000_0000_0000_0000
+        ),
+        glvG1Low: UInt384Limbs(
+            l0: 0xb8e2_e92e_22ae_c4b4,
+            l1: 0xa7f7_a484_6cf1_b28d,
+            l2: 0xa901_95aa_ca53_73a8,
+            l3: 0x4a63_a941_dcfa_fd3f,
+            l4: 0xa56e_60a7_3c5e_3be5,
+            l5: 0x2086_34bd_5ee0_ca0b
+        ),
+        glvG2: UInt384Limbs(
+            l0: 0x055b_165f_78a3_7a92,
+            l1: 0x7f37_ef7a_dc72_ed42,
+            l2: 0x8278_7445_90e3_29a6,
+            l3: 0x7a1e_78f7_0643_86a5,
+            l4: 0xcc2a_8df7_2f0b_0f81,
+            l5: 0x5892_96d1_1419_b893
+        ),
+        fieldModInv2Pow60: 0x0f29_54b7_e111_7163
     )
 
     static let parameters = CurveParameters(

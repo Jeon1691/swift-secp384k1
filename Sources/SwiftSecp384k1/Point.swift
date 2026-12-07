@@ -7,7 +7,7 @@
 /// Biehl-Meyer-Muller invalid-curve invariant for `a = 0` curves). Because `b != 0` and
 /// `#E(Fp) = n` is an odd prime, neither `(0, 0)` nor any `y == 0` 2-torsion point exists on `E`.
 ///
-/// - Note: Stages 1-3 target public verification inputs only (not constant-time for secret data).
+/// - Note: Public-input verification only (variable-time; not constant-time for secret data).
 struct AffinePoint<Profile: Secp384k1Profile>: Equatable, Hashable, Sendable {
     let x: FieldElement<Profile>
     let y: FieldElement<Profile>
@@ -47,7 +47,7 @@ struct AffinePoint<Profile: Secp384k1Profile>: Equatable, Hashable, Sendable {
     }
 
     /// Internal fast path for coordinates already algebraically proven to satisfy the curve equation.
-    private init(uncheckedOnCurveX x: FieldElement<Profile>, y: FieldElement<Profile>) {
+    init(uncheckedOnCurveX x: FieldElement<Profile>, y: FieldElement<Profile>) {
         assert(Self.satisfiesCurveEquation(x: x, y: y))
         self.x = x
         self.y = y
@@ -90,7 +90,7 @@ struct AffinePoint<Profile: Secp384k1Profile>: Equatable, Hashable, Sendable {
 /// infinity state and zero `Z` can never desynchronize. Equality (`==`) compares true projective
 /// equivalence classes without modular inversion.
 ///
-/// - Note: Stages 1-3 target public verification inputs only (not constant-time for secret data).
+/// - Note: Public-input verification only (variable-time; not constant-time for secret data).
 struct JacobianPoint<Profile: Secp384k1Profile>: Equatable, Sendable {
     let x: FieldElement<Profile>
     let y: FieldElement<Profile>
@@ -98,7 +98,7 @@ struct JacobianPoint<Profile: Secp384k1Profile>: Equatable, Sendable {
 
     /// Canonical point at infinity (`Z == 0`).
     static var infinity: Self {
-        Self(x: .one, y: .one, z: .zero)
+        Self(uncheckedX: .one, y: .one, z: .zero)
     }
 
     /// Pinned base point `G` in Jacobian coordinates `(Gx : Gy : 1)`.
@@ -113,8 +113,8 @@ struct JacobianPoint<Profile: Secp384k1Profile>: Equatable, Sendable {
         self.z = .one
     }
 
-    /// Private constructor for projective coordinates produced by group formulas.
-    private init(x: FieldElement<Profile>, y: FieldElement<Profile>, z: FieldElement<Profile>) {
+    /// Internal constructor for projective coordinates produced by group formulas.
+    init(uncheckedX x: FieldElement<Profile>, y: FieldElement<Profile>, z: FieldElement<Profile>) {
         self.x = x
         self.y = y
         self.z = z
@@ -129,7 +129,7 @@ struct JacobianPoint<Profile: Secp384k1Profile>: Equatable, Sendable {
         let l2 = lambda.squared()
         let l3 = l2.multiplied(by: lambda)
         let result = Self(
-            x: x.multiplied(by: l2),
+            uncheckedX: x.multiplied(by: l2),
             y: y.multiplied(by: l3),
             z: z.multiplied(by: lambda)
         )
@@ -176,23 +176,28 @@ struct JacobianPoint<Profile: Secp384k1Profile>: Equatable, Sendable {
         if isInfinity {
             return .infinity
         }
-        return Self(x: x, y: y.negated(), z: z)
+        return Self(uncheckedX: x, y: y.negated(), z: z)
     }
 
-    /// Returns `[2]P` using the `a = 0` Jacobian doubling formula (`EFD dbl-2009-l` / textbook `3X^2`, `4XY^2`).
+    /// Returns `[2]P` using the `a = 0` Jacobian doubling formula (`EFD dbl-2009-l`: `2M + 5S`).
     func doubled() -> Self {
         // Note: `y.isZero` is defensive and mathematically unreachable on odd-prime-order built-in curves.
         if isInfinity || y.isZero {
             return .infinity
         }
-        let ySq = y.squared()
-        let s = x.multiplied(by: ySq).multiplied(bySmall: 4)
-        let m = x.squared().multiplied(bySmall: 3)
-        let x3 = m.squared().subtracting(s.doubled())
-        let y4Times8 = ySq.squared().multiplied(bySmall: 8)
-        let y3 = m.multiplied(by: s.subtracting(x3)).subtracting(y4Times8)
+        let a = x.squared()
+        let b = y.squared()
+        let c = b.squared()
+        // d = 2 * ((X + Y^2)^2 - X^2 - Y^4) = 4 * X * Y^2
+        let d = x.adding(b).squared().subtracting(a).subtracting(c).doubled()
+        // e = 3 * X^2
+        let e = a.doubled().adding(a)
+        let f = e.squared()
+        let x3 = f.subtracting(d.doubled())
+        let c8 = c.multipliedBy8()
+        let y3 = e.multiplied(by: d.subtracting(x3)).subtracting(c8)
         let z3 = y.multiplied(by: z).doubled()
-        let result = Self(x: x3, y: y3, z: z3)
+        let result = Self(uncheckedX: x3, y: y3, z: z3)
         assert(result.isOnCurve)
         return result
     }
@@ -221,7 +226,7 @@ struct JacobianPoint<Profile: Secp384k1Profile>: Equatable, Sendable {
         let x3 = r.squared().subtracting(hhh).subtracting(v.doubled())
         let y3 = r.multiplied(by: v.subtracting(x3)).subtracting(y.multiplied(by: hhh))
         let z3 = z.multiplied(by: h)
-        let result = Self(x: x3, y: y3, z: z3)
+        let result = Self(uncheckedX: x3, y: y3, z: z3)
         assert(result.isOnCurve)
         return result
     }
@@ -255,7 +260,7 @@ struct JacobianPoint<Profile: Secp384k1Profile>: Equatable, Sendable {
         let x3 = r.squared().subtracting(hhh).subtracting(v.doubled())
         let y3 = r.multiplied(by: v.subtracting(x3)).subtracting(s1.multiplied(by: hhh))
         let z3 = z.multiplied(by: other.z).multiplied(by: h)
-        let result = Self(x: x3, y: y3, z: z3)
+        let result = Self(uncheckedX: x3, y: y3, z: z3)
         assert(result.isOnCurve)
         return result
     }
@@ -273,7 +278,7 @@ struct JacobianPoint<Profile: Secp384k1Profile>: Equatable, Sendable {
 
     /// Converts to a verified finite affine point `(X / Z^2, Y / Z^3)`, returning `nil` solely at infinity.
     func toAffine() -> AffinePoint<Profile>? {
-        guard !isInfinity, let zInv = z.inverse() else {
+        guard !isInfinity, let zInv = z.inversePublicVarTime() else {
             return nil
         }
         let zInvSq = zInv.squared()
