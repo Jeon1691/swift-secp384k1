@@ -14,6 +14,7 @@ if [ "$OS_NAME" = "Darwin" ]; then
   trap 'rm -rf "$WORK_DIR"' EXIT
   SDK_PATH="$(xcrun --show-sdk-path)"
 
+  # 1. Verify SwiftSecp384k1.o carries zero Foundation/crypto LC_LINKER_OPTION auto-links.
   find "$ROOT_DIR/Sources" -name '*.swift' -print0 | sort -z | xargs -0 \
     swiftc -sdk "$SDK_PATH" -O -whole-module-optimization -parse-as-library \
     -module-name SwiftSecp384k1 \
@@ -26,6 +27,7 @@ if [ "$OS_NAME" = "Darwin" ]; then
     exit 1
   fi
 
+  # 2. Verify direct swiftc consumer executable links zero Foundation/crypto frameworks.
   swiftc -sdk "$SDK_PATH" -O -parse-as-library -I "$WORK_DIR" \
     "$ROOT_DIR/Examples/SwiftSecp384k1Consumer/Sources/SwiftSecp384k1Consumer/main.swift" \
     "$WORK_DIR/SwiftSecp384k1.o" \
@@ -34,12 +36,36 @@ if [ "$OS_NAME" = "Darwin" ]; then
   LINK_OUT="$(otool -L "$WORK_DIR/SwiftSecp384k1Consumer")"
   echo "$LINK_OUT"
   if printf '%s\n' "$LINK_OUT" | grep -Eq "$FORBIDDEN_PATTERN"; then
-    echo "ERROR: Forbidden dynamic library linked on macOS." >&2
+    echo "ERROR: Forbidden dynamic library linked in direct swiftc consumer on macOS." >&2
     exit 1
   fi
-
   "$WORK_DIR/SwiftSecp384k1Consumer"
-  echo "Verified zero Foundation/crypto framework linkage on macOS (SwiftSecp384k1.o + direct consumer)."
+
+  # 3. Verify SwiftPM consumer executable built with native SwiftPM backend (when supported).
+  #    Note: Xcode 27.2's default SwiftBuild backend unconditionally injects -framework Foundation
+  #    into macOS executables even when every .o file is Foundation-free; --build-system native
+  #    reflects the package's true linkage requirements.
+  if swift build --help 2>&1 | grep -q -- '--build-system'; then
+    SPM_SCRATCH="$WORK_DIR/spm-native-build"
+    swift build --build-system native -c release \
+      --package-path "$ROOT_DIR/Examples/SwiftSecp384k1Consumer" \
+      --scratch-path "$SPM_SCRATCH" >/dev/null
+    SPM_BIN="$SPM_SCRATCH/release/SwiftSecp384k1Consumer"
+    if [ ! -f "$SPM_BIN" ]; then
+      echo "ERROR: Native SwiftPM consumer binary not found at $SPM_BIN" >&2
+      exit 1
+    fi
+    SPM_LINK_OUT="$(otool -L "$SPM_BIN")"
+    echo "$SPM_LINK_OUT"
+    if printf '%s\n' "$SPM_LINK_OUT" | grep -Eq "$FORBIDDEN_PATTERN"; then
+      echo "ERROR: Forbidden dynamic library linked in native SwiftPM consumer on macOS ($SPM_BIN)." >&2
+      exit 1
+    fi
+    "$SPM_BIN"
+    echo "Verified zero Foundation/crypto linkage on macOS (SwiftSecp384k1.o + direct swiftc + SwiftPM --build-system native)."
+  else
+    echo "Verified zero Foundation/crypto linkage on macOS (SwiftSecp384k1.o + direct swiftc consumer)."
+  fi
 else
   BIN="${1:-$ROOT_DIR/Examples/SwiftSecp384k1Consumer/.build/release/SwiftSecp384k1Consumer}"
   if [ ! -f "$BIN" ]; then

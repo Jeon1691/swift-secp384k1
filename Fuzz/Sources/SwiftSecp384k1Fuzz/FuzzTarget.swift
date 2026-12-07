@@ -73,6 +73,16 @@ public func fuzzOneInput(_ start: UnsafePointer<UInt8>, _ count: Int) -> CInt {
         if let parsedKey = try? XOnlyPublicKey<RoasbeefSecp384k1>(rawRepresentation: pk) {
             let okParsed = Schnorr<RoasbeefSecp384k1>.verify(signature: sig, for: msg, publicKey: parsedKey)
             precondition(okOneShot == okParsed)
+            if okOneShot {
+                var tamperedSig = Array(sig)
+                tamperedSig[CurveSpec.signatureByteCount - 1] ^= 0x01
+                precondition(!Schnorr<RoasbeefSecp384k1>.verify(signature: tamperedSig, for: msg, publicKey: parsedKey))
+                var tamperedR = Array(sig)
+                tamperedR[0] ^= 0x01
+                precondition(!Schnorr<RoasbeefSecp384k1>.verify(signature: tamperedR, for: msg, publicKey: parsedKey))
+                let tamperedMsg = Array(msg) + [0x00]
+                precondition(!Schnorr<RoasbeefSecp384k1>.verify(signature: sig, for: tamperedMsg, publicKey: parsedKey))
+            }
         } else {
             precondition(!okOneShot)
         }
@@ -87,6 +97,16 @@ public func fuzzOneInput(_ start: UnsafePointer<UInt8>, _ count: Int) -> CInt {
         if let parsedKey = try? XOnlyPublicKey<CallebtcSecp384k1>(rawRepresentation: pk) {
             let okParsed = Schnorr<CallebtcSecp384k1>.verify(signature: sig, for: msg, publicKey: parsedKey)
             precondition(okOneShot == okParsed)
+            if okOneShot {
+                var tamperedSig = Array(sig)
+                tamperedSig[CurveSpec.signatureByteCount - 1] ^= 0x01
+                precondition(!Schnorr<CallebtcSecp384k1>.verify(signature: tamperedSig, for: msg, publicKey: parsedKey))
+                var tamperedR = Array(sig)
+                tamperedR[0] ^= 0x01
+                precondition(!Schnorr<CallebtcSecp384k1>.verify(signature: tamperedR, for: msg, publicKey: parsedKey))
+                let tamperedMsg = Array(msg) + [0x00]
+                precondition(!Schnorr<CallebtcSecp384k1>.verify(signature: sig, for: tamperedMsg, publicKey: parsedKey))
+            }
         } else {
             precondition(!okOneShot)
         }

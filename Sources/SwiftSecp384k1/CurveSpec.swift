@@ -3,26 +3,33 @@
 
 /// Reads an exact fixed byte count in `O(expected)` time and `O(expected)` memory.
 ///
-/// Uses `withContiguousStorageIfAvailable` for zero-copy `O(1)` length checks on contiguous
-/// buffers (`Array`, `ArraySlice`, `ContiguousArray`, `Data`), and falls back to bounded iteration
-/// that stops immediately upon encountering byte `expected + 1` on lazy or non-contiguous collections.
+/// Uses zero-copy length checks only for standard-library contiguous byte types (`[UInt8]`,
+/// `ArraySlice<UInt8>`, `ContiguousArray<UInt8>`), never invoking `withContiguousStorageIfAvailable`
+/// on arbitrary generic `Collection`s (which could legally materialize an oversized lazy sequence).
+/// All other collections iterate directly and stop immediately upon encountering byte `expected + 1`.
 enum FixedWidthByteReader {
     static func readExact<Bytes: Collection>(
         _ bytes: Bytes,
         expected: Int
     ) throws -> [UInt8] where Bytes.Element == UInt8 {
         precondition(expected >= 0)
-        if let contiguous = bytes.withContiguousStorageIfAvailable({ buffer -> [UInt8]? in
-            guard buffer.count == expected else {
-                return nil
+        if let array = bytes as? [UInt8] {
+            guard array.count == expected else {
+                throw SwiftSecp384k1Error.invalidByteLength(expected: expected, actual: array.count)
             }
-            return Array(buffer)
-        }) {
-            if let exact = contiguous {
-                return exact
+            return array
+        }
+        if let slice = bytes as? ArraySlice<UInt8> {
+            guard slice.count == expected else {
+                throw SwiftSecp384k1Error.invalidByteLength(expected: expected, actual: slice.count)
             }
-            let exactActual = bytes.withContiguousStorageIfAvailable { $0.count }
-            throw SwiftSecp384k1Error.invalidByteLength(expected: expected, actual: exactActual)
+            return Array(slice)
+        }
+        if let contiguous = bytes as? ContiguousArray<UInt8> {
+            guard contiguous.count == expected else {
+                throw SwiftSecp384k1Error.invalidByteLength(expected: expected, actual: contiguous.count)
+            }
+            return Array(contiguous)
         }
 
         var raw: [UInt8] = []
@@ -71,18 +78,30 @@ struct UInt384Limbs: Equatable, Hashable, Sendable {
     }
 
     /// Parses an exact 48-byte big-endian unsigned integer into little-endian 64-bit limbs
-    /// in bounded `O(1)` time and `O(1)` memory.
+    /// in bounded `O(1)` time and `O(1)` memory without triggering generic collection materialization.
     init<Bytes: Collection>(bigEndianBytes bytes: Bytes) throws where Bytes.Element == UInt8 {
-        if let decoded = try bytes.withContiguousStorageIfAvailable({ buffer -> UInt384Limbs in
-            guard buffer.count == CurveSpec.fieldByteCount else {
+        if let array = bytes as? [UInt8] {
+            guard array.count == CurveSpec.fieldByteCount else {
+                throw SwiftSecp384k1Error.invalidByteLength(expected: CurveSpec.fieldByteCount, actual: array.count)
+            }
+            self.init(unchecked48BigEndianBytes: array)
+            return
+        }
+        if let slice = bytes as? ArraySlice<UInt8> {
+            guard slice.count == CurveSpec.fieldByteCount else {
+                throw SwiftSecp384k1Error.invalidByteLength(expected: CurveSpec.fieldByteCount, actual: slice.count)
+            }
+            self = slice.withUnsafeBufferPointer { Self(unchecked48BigEndianBuffer: $0) }
+            return
+        }
+        if let contiguous = bytes as? ContiguousArray<UInt8> {
+            guard contiguous.count == CurveSpec.fieldByteCount else {
                 throw SwiftSecp384k1Error.invalidByteLength(
                     expected: CurveSpec.fieldByteCount,
-                    actual: buffer.count
+                    actual: contiguous.count
                 )
             }
-            return UInt384Limbs(unchecked48BigEndianBuffer: buffer)
-        }) {
-            self = decoded
+            self = contiguous.withUnsafeBufferPointer { Self(unchecked48BigEndianBuffer: $0) }
             return
         }
 
@@ -288,54 +307,31 @@ extension Secp384k1Profile {
         }
         return arith
     }
-
-    @inline(__always)
-    private static var requiredParameters: CurveParameters {
-        guard let params = verifiedParameters else {
-            preconditionFailure("Unsupported Secp384k1Profile metadata requested")
-        }
-        return params
-    }
-
-    /// Upstream behavioral reference repository URL (statically dispatched; non-overridable).
-    public static var upstreamRepository: String { requiredParameters.upstreamRepository }
-    /// Exact pinned upstream commit SHA (statically dispatched; non-overridable).
-    public static var upstreamCommit: String { requiredParameters.upstreamCommit }
-    /// Observed upstream license status (`nil` when no upstream license file exists).
-    public static var upstreamLicense: String? { requiredParameters.upstreamLicense }
-    /// Internal non-standard curve identifier (never reuses NIST P-384 / OID 1.3.132.0.34).
-    public static var curveIdentifier: String { requiredParameters.curveIdentifier }
-    /// Internal non-standard wire-encoding profile identifier.
-    public static var encodingProfile: String { requiredParameters.encodingProfile }
-    /// Domain-separation tag for auxiliary randomness hashing (`SHA384(tag) || SHA384(tag)`).
-    public static var auxTag: String { requiredParameters.auxTag }
-    /// Domain-separation tag for nonce derivation hashing (`SHA384(tag) || SHA384(tag)`).
-    public static var nonceTag: String { requiredParameters.nonceTag }
-    /// Domain-separation tag for Schnorr challenge hashing (`SHA384(tag) || SHA384(tag)`).
-    public static var challengeTag: String { requiredParameters.challengeTag }
-    /// Short Weierstrass coefficient `a = 0` in `y^2 = x^3 + a*x + b`.
-    public static var a: UInt64 { arithmetic.a }
-    /// Short Weierstrass coefficient `b` in `y^2 = x^3 + b`.
-    public static var b: UInt64 { arithmetic.b }
-    /// Subgroup cofactor `h = 1`.
-    public static var cofactor: UInt64 { arithmetic.cofactor }
-    /// Single-word pseudo-Mersenne fold constant `c` where `p = 2^384 - c`.
-    public static var fieldFoldConstant: UInt64 { arithmetic.fieldFoldConstant }
-    /// Canonical 48-byte big-endian encoding of field prime `p`.
-    public static var fieldModulusBytes: [UInt8] { arithmetic.fieldModulus.bigEndianBytes }
-    /// Canonical 48-byte big-endian encoding of prime group order `n`.
-    public static var groupOrderBytes: [UInt8] { arithmetic.groupOrder.bigEndianBytes }
-    /// Canonical 48-byte big-endian encoding of base point `Gx`.
-    public static var generatorXBytes: [UInt8] { arithmetic.generatorX.bigEndianBytes }
-    /// Canonical 48-byte big-endian encoding of base point `Gy`.
-    public static var generatorYBytes: [UInt8] { arithmetic.generatorY.bigEndianBytes }
-    /// Whether the pinned base point `G` has an odd `y`-coordinate.
-    public static var generatorHasOddY: Bool { arithmetic.generatorY.isOdd }
 }
 
 protocol Secp384k1InternalProfile: Secp384k1Profile {
     static var arithmetic: CurveArithmeticParameters { get }
     static var parameters: CurveParameters { get }
+}
+
+extension Secp384k1InternalProfile {
+    static var upstreamRepository: String { parameters.upstreamRepository }
+    static var upstreamCommit: String { parameters.upstreamCommit }
+    static var upstreamLicense: String? { parameters.upstreamLicense }
+    static var curveIdentifier: String { parameters.curveIdentifier }
+    static var encodingProfile: String { parameters.encodingProfile }
+    static var auxTag: String { parameters.auxTag }
+    static var nonceTag: String { parameters.nonceTag }
+    static var challengeTag: String { parameters.challengeTag }
+    static var a: UInt64 { arithmetic.a }
+    static var b: UInt64 { arithmetic.b }
+    static var cofactor: UInt64 { arithmetic.cofactor }
+    static var fieldFoldConstant: UInt64 { arithmetic.fieldFoldConstant }
+    static var fieldModulusBytes: [UInt8] { arithmetic.fieldModulus.bigEndianBytes }
+    static var groupOrderBytes: [UInt8] { arithmetic.groupOrder.bigEndianBytes }
+    static var generatorXBytes: [UInt8] { arithmetic.generatorX.bigEndianBytes }
+    static var generatorYBytes: [UInt8] { arithmetic.generatorY.bigEndianBytes }
+    static var generatorHasOddY: Bool { arithmetic.generatorY.isOdd }
 }
 
 /// Profile-bound canonical 48-byte big-endian value validated to lie in `[0, p - 1]` for `Profile`.
@@ -458,6 +454,24 @@ public enum RoasbeefSecp384k1: Secp384k1InternalProfile {
         challengeTag: "secp384k1/challenge",
         arithmetic: arithmetic
     )
+
+    public static var upstreamRepository: String { parameters.upstreamRepository }
+    public static var upstreamCommit: String { parameters.upstreamCommit }
+    public static var upstreamLicense: String? { parameters.upstreamLicense }
+    public static var curveIdentifier: String { parameters.curveIdentifier }
+    public static var encodingProfile: String { parameters.encodingProfile }
+    public static var auxTag: String { parameters.auxTag }
+    public static var nonceTag: String { parameters.nonceTag }
+    public static var challengeTag: String { parameters.challengeTag }
+    public static var a: UInt64 { arithmetic.a }
+    public static var b: UInt64 { arithmetic.b }
+    public static var cofactor: UInt64 { arithmetic.cofactor }
+    public static var fieldFoldConstant: UInt64 { arithmetic.fieldFoldConstant }
+    public static var fieldModulusBytes: [UInt8] { arithmetic.fieldModulus.bigEndianBytes }
+    public static var groupOrderBytes: [UInt8] { arithmetic.groupOrder.bigEndianBytes }
+    public static var generatorXBytes: [UInt8] { arithmetic.generatorX.bigEndianBytes }
+    public static var generatorYBytes: [UInt8] { arithmetic.generatorY.bigEndianBytes }
+    public static var generatorHasOddY: Bool { arithmetic.generatorY.isOdd }
 }
 
 /// Experimental profile matching MIT-licensed `callebtc/secp384k1@5ec1579` (`y^2 = x^3 + 10`, `p = 2^384 - 25_454_517`).
@@ -529,4 +543,22 @@ public enum CallebtcSecp384k1: Secp384k1InternalProfile {
         challengeTag: "BIP0340-384/challenge",
         arithmetic: arithmetic
     )
+
+    public static var upstreamRepository: String { parameters.upstreamRepository }
+    public static var upstreamCommit: String { parameters.upstreamCommit }
+    public static var upstreamLicense: String? { parameters.upstreamLicense }
+    public static var curveIdentifier: String { parameters.curveIdentifier }
+    public static var encodingProfile: String { parameters.encodingProfile }
+    public static var auxTag: String { parameters.auxTag }
+    public static var nonceTag: String { parameters.nonceTag }
+    public static var challengeTag: String { parameters.challengeTag }
+    public static var a: UInt64 { arithmetic.a }
+    public static var b: UInt64 { arithmetic.b }
+    public static var cofactor: UInt64 { arithmetic.cofactor }
+    public static var fieldFoldConstant: UInt64 { arithmetic.fieldFoldConstant }
+    public static var fieldModulusBytes: [UInt8] { arithmetic.fieldModulus.bigEndianBytes }
+    public static var groupOrderBytes: [UInt8] { arithmetic.groupOrder.bigEndianBytes }
+    public static var generatorXBytes: [UInt8] { arithmetic.generatorX.bigEndianBytes }
+    public static var generatorYBytes: [UInt8] { arithmetic.generatorY.bigEndianBytes }
+    public static var generatorHasOddY: Bool { arithmetic.generatorY.isOdd }
 }

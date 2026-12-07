@@ -331,7 +331,7 @@ final class Stage2PointTests: XCTestCase {
         XCTAssertEqual(p3.adding(p5).adding(pMinus7), table[1])
     }
 
-    private func verifyOrderNAndCofactor1<P: Secp384k1Profile>(_ profileType: P.Type) throws {
+    private func verifyOrderNAndCofactor1<P: Secp384k1InternalProfile>(_ profileType: P.Type) throws {
         // Construct n - 1 canonically by negating 1 mod n.
         let nMinusOne = Scalar<P>.one.negated()
         let g = AffinePoint<P>.generator

@@ -51,6 +51,9 @@ jobs:
           xcodebuild -version
       - name: Build with strict concurrency
         run: swift build --only-use-versions-from-resolved-file -Xswiftc -strict-concurrency=complete -Xswiftc -warnings-as-errors
+      - name: Build library in Swift 6 language mode (Swift 6.0 lane)
+        if: matrix.image == 'swift:6.0-noble'
+        run: swift build --only-use-versions-from-resolved-file --target SwiftSecp384k1 -Xswiftc -swift-version -Xswiftc 6 -Xswiftc -warnings-as-errors
       - name: Run tests (Release, warnings-as-errors)
         run: swift test -c release -Xswiftc -strict-concurrency=complete -Xswiftc -warnings-as-errors
       - name: Run tests (Debug, warnings-as-errors)
@@ -90,7 +93,8 @@ jobs:
           sys.exit(1)
           ")
           echo "Using iOS Simulator UDID: $SIM_ID"
-          xcodebuild test -scheme SwiftSecp384k1 -destination "platform=iOS Simulator,id=$SIM_ID"
+          xcodebuild test -scheme SwiftSecp384k1 -destination "platform=iOS Simulator,id=$SIM_ID" \
+            SWIFT_STRICT_CONCURRENCY=complete OTHER_SWIFT_FLAGS="-warnings-as-errors"
 
   linux:
     name: Linux (${{ matrix.name }})
@@ -114,6 +118,9 @@ jobs:
         run: swift --version
       - name: Build with strict concurrency
         run: swift build --only-use-versions-from-resolved-file -Xswiftc -strict-concurrency=complete -Xswiftc -warnings-as-errors
+      - name: Build library in Swift 6 language mode (Swift 6.0 lane)
+        if: matrix.image == 'swift:6.0-noble'
+        run: swift build --only-use-versions-from-resolved-file --target SwiftSecp384k1 -Xswiftc -swift-version -Xswiftc 6 -Xswiftc -warnings-as-errors
       - name: Run tests (Release, warnings-as-errors)
         run: swift test -c release -Xswiftc -strict-concurrency=complete -Xswiftc -warnings-as-errors
       - name: Run tests (Debug, warnings-as-errors)

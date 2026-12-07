@@ -53,8 +53,8 @@ struct Scalar<Profile: Secp384k1Profile>: Equatable, Sendable {
         guard Profile.verifiedArithmetic != nil else {
             throw SwiftSecp384k1Error.unsupportedProfile
         }
-        let parsed = try UInt384Limbs(bigEndianBytes: bytes)
-        self = Self.reduceOnce(parsed, carry: 0)
+        let raw = try FixedWidthByteReader.readExact(bytes, expected: CurveSpec.digestByteCount)
+        self.init(reducing48BigEndianBytes: raw)
     }
 
     /// Reduces an internal 48-byte big-endian SHA-384 digest modulo `n`.

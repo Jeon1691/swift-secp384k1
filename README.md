@@ -37,18 +37,22 @@ for details.
   native C/C++/Rust/binary targets, **zero** SwiftPM resource bundles, and
   **zero** non-`Swift` module imports (no `Foundation`, `CryptoKit`,
   `CommonCrypto`, `Security`, `Darwin`, or `Glibc`).
-- Enforced automatically by `scripts/check-no-deps.py`, including dynamic
-  linkage verification (`otool -L` on macOS, `ldd` on Linux) against
-  `Examples/SwiftSecp384k1Consumer`.
+- Enforced automatically by `scripts/check-no-deps.py` and
+  `scripts/check-linkage.sh`, verifying zero `Foundation` linkage across
+  `SwiftSecp384k1.o`, Linux SwiftPM `Examples/SwiftSecp384k1Consumer` (`ldd`),
+  and macOS direct `swiftc` + SwiftPM `--build-system native` (`otool -L`).
+  (Note: Xcode 27.2's default SwiftBuild backend links `Foundation.framework`
+  into macOS executables regardless of imports; `SwiftSecp384k1.o` itself
+  carries zero `Foundation` auto-link options.)
 
 ## Platform Support Matrix
 
 | Platform | Configuration | Status |
 | --- | --- | --- |
-| macOS (arm64, Swift 6.4) | SwiftPM Debug & Release, Swift 6 mode, zero-Foundation linkage | Verified locally (Stages 0–3, 24/24 tests) |
-| iOS Simulator (iOS 16+ target, `iphonesimulator27.2`) | `xcodebuild test` (`iPhone 17`, strict concurrency, `-warnings-as-errors`) | Verified locally (Stages 0–3, 24/24 tests) |
-| Linux (`swift:5.9-jammy`, Swift 5.9) | SwiftPM Debug & Release, zero-Foundation linkage | Verified in Docker & CI (Stages 0–3) |
-| Linux (`swift:6.0-noble`, Swift 6.0) | SwiftPM Debug & Release, Swift 6 mode, ELF hardening, libFuzzer+ASan | Verified in Docker & CI (Stages 0–3) |
+| macOS (arm64, Swift 6.4) | SwiftPM Debug & Release, Swift 6 mode, zero-Foundation (`SwiftSecp384k1.o` + `--build-system native` / direct `swiftc`) | Verified locally (Stages 0–3, 25/25 tests) |
+| iOS Simulator (iOS 16+ target, `iphonesimulator27.2`) | `xcodebuild test` (`iPhone 17`, strict concurrency, `-warnings-as-errors`) | Verified locally (Stages 0–3, 25/25 tests) |
+| Linux (`swift:5.9-jammy`, Swift 5.9) | SwiftPM Debug & Release, zero-Foundation `ldd` linkage | Verified locally in Docker (CI configured) |
+| Linux (`swift:6.0-noble`, Swift 6.0) | SwiftPM Debug & Release, Swift 6 mode, ELF hardening, libFuzzer+ASan | Verified locally in Docker (CI configured) |
 
 ## Quick Verification
 

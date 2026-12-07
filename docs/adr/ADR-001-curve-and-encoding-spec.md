@@ -124,5 +124,10 @@ and `src/modules/schnorrsig/main_impl.h@5ec1579`):
 | `callebtc@5ec1579`: `python3 tools/verify_secp384k1_certs.py` | `Python 3.14.6` | **PASS** | 20-step ECPP proofs for `p`, `n`, `q_twist`; NUMS, MOV `> 10^6`, GLV Babai |
 | `python3 scripts/verify-curve-params.py` | `Python 3.14.6` | **PASS** | 40-round Miller-Rabin, Hasse uniqueness (`h=1`, `h'=3`), `[n]G = ∞`, MOV `> 10^5`, `x = 4` cross-curve check, full `CurveSpec.swift` field parity |
 | Swift 5.9 (`swift:5.9-jammy`), Swift 6.0 (`swift:6.0-noble`), macOS Swift 6.4.2 | Local + Docker | **Verified in Stage 0 gate run** | Debug+Release tests, strict concurrency, zero `Foundation` linkage, ELF hardening, libFuzzer+ASan |
-| Stage 3 Schnorr three-way cross-validation (`Roasbeef@b6cb651` Go + `callebtc@5ec1579` MIT C + `SwiftSecp384k1`) | Local `/tmp` harness | **PASS (100%)** | 34/34 vectors + 5/5 fresh Go signatures and 34/34 vectors + 5/5 fresh MIT C signatures (+ tamper checks) |
-| Stage 3 full test matrix (macOS Swift 6.4.2, iOS Simulator `iPhone 17` `iphonesimulator27.2`, Linux Swift 5.9 & 6.0) | Local + Xcode + Docker | **PASS (24/24)** | 99.22% line coverage (`1270/1280`), zero `Foundation` linkage, repeatable builds, ELF hardening, 5,000 libFuzzer+ASan runs |
+
+## 6. Stage 1–3 Verification Log (2026-12-07)
+
+| Check | Environment / Command | Result | Notes |
+| --- | --- | --- | --- |
+| Reproducible 3-way Schnorr cross-validation (`Roasbeef@b6cb651` Go + `callebtc@5ec1579` MIT C + `SwiftSecp384k1`) | `./scripts/reproduce-upstream-checks.sh --schnorr` | **PASS (100%)** | Verifies all committed `stage3-{roasbeef,callebtc}.json` vectors plus 5/5 fresh Go & 5/5 fresh MIT C signatures (+ tamper checks) in `/tmp` |
+| macOS + iOS Simulator + Linux Docker (`swift:5.9-jammy`, `swift:6.0-noble`) | Local Swift 6.4.2, Xcode `iphonesimulator27.2`, Docker | **PASS** | Strict concurrency, Swift 6 mode, `>= 99%` line coverage, zero-`Foundation` (`SwiftSecp384k1.o`, `--build-system native`, Linux `ldd`), repeatable builds, ELF hardening, `libFuzzer + ASan` |

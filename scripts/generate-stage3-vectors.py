@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: MIT
 """Generate deterministic clean-room Stage 3 SHA-384 & Schnorr verification vectors in pure Python."""
 
+import argparse
 import hashlib
 import json
 from pathlib import Path
@@ -242,6 +243,11 @@ def build_schnorr_vectors(name: str, cfg: dict, other_cfg: dict) -> dict:
         ("generator-d1-abc-msg", 1, b"abc", None),
         ("seckey-n-minus-1-empty-msg", n - 1, b"", None),
         ("seckey-2-48b-msg", 2, bytes(range(48)), None),
+        # Protocol-relative SHA-384 boundaries: 96 (prefix) + 48 (r) + 48 (pk) = 192 bytes precede msg,
+        # so msg lengths 47/48 straddle 239/240 (padding split) and 63/64 straddle 255/256 (block split).
+        ("seckey-2-47b-proto-pad-boundary", 2, bytes(((i * 7 + 1) & 0xFF) for i in range(47)), None),
+        ("seckey-2-63b-proto-block-boundary", 2, bytes(((i * 7 + 2) & 0xFF) for i in range(63)), None),
+        ("seckey-2-64b-proto-block-boundary", 2, bytes(((i * 7 + 3) & 0xFF) for i in range(64)), None),
         ("seckey-3-111b-pad-boundary", 3, bytes(((i * 11 + 3) & 0xFF) for i in range(111)), None),
         ("seckey-5-112b-pad-boundary", 5, bytes(((i * 13 + 7) & 0xFF) for i in range(112)), None),
         ("seckey-7-127b-pad-boundary", 7, bytes(((i * 17 + 9) & 0xFF) for i in range(127)), None),
@@ -362,9 +368,19 @@ def build_schnorr_vectors(name: str, cfg: dict, other_cfg: dict) -> dict:
     add_invalid("sig-len-95", base_px, base_msg, base_sig[:95], "invalid-sig-length")
     add_invalid("sig-len-97", base_px, base_msg, base_sig + b"\x00", "invalid-sig-length")
 
-    # 10. Valid signature from the OTHER secp384k1 profile must fail here
-    other_valid_px, other_valid_sig = schnorr_sign(other_cfg, 1, base_msg, None)
-    add_invalid("cross-profile-signature", other_valid_px, base_msg, other_valid_sig, "cross-profile")
+    # 10. Valid signature from the OTHER secp384k1 profile whose public key ALSO lifts on THIS curve
+    #     (proving rejection occurs in hashing/group arithmetic, not merely key parsing).
+    other_valid_px, other_valid_sig = schnorr_sign(other_cfg, 2, base_msg, None)
+    other_px_int = int.from_bytes(other_valid_px, "big")
+    require(
+        other_px_int < p and ec_lift_x(other_px_int, p, cfg["b"]) is not None,
+        f"{name}: expected seckey=2 other-profile pubkey to also lift on {name}",
+    )
+    add_invalid("cross-profile-liftable-signature", other_valid_px, base_msg, other_valid_sig, "cross-profile-liftable")
+
+    # 10b. Generator-key signature from the other profile (non-residue on destination curve).
+    other_gen_px, other_gen_sig = schnorr_sign(other_cfg, 1, base_msg, None)
+    add_invalid("cross-profile-generator-signature", other_gen_px, base_msg, other_gen_sig, "cross-profile")
 
     # 11. Valid signature crafted with the OTHER profile's challenge tag on THIS curve must fail
     k_wrong_tag = 99
@@ -389,7 +405,10 @@ def build_schnorr_vectors(name: str, cfg: dict, other_cfg: dict) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
-    check_mode = "--check" in (argv if argv is not None else sys.argv[1:])
+    parser = argparse.ArgumentParser(description="Generate or verify Stage 3 SHA-384 & Schnorr test vectors.")
+    parser.add_argument("--check", action="store_true", help="Verify committed fixtures and manifest without writing.")
+    args = parser.parse_args(argv)
+    check_mode = args.check
     root = Path(__file__).resolve().parent.parent
     vec_dir = root / "Tests" / "SwiftSecp384k1Tests" / "Vectors"
     manifest_path = vec_dir / "manifest.json"
@@ -421,21 +440,21 @@ def main(argv: list[str] | None = None) -> int:
         content = (json.dumps(payload, indent=2) + "\n").encode("utf-8")
         out_path = vec_dir / filename
         digest = hashlib.sha256(content).hexdigest()
-        if check_mode:
-            require(out_path.is_file(), f"Missing committed fixture {filename}")
-            existing = out_path.read_bytes()
-            require(existing == content, f"Fixture drift detected in {filename} (regenerate via {Path(__file__).name})")
-            entry = vectors_map.get(filename, {})
-            require(entry.get("sha256") == digest, f"Manifest sha256 mismatch for {filename}")
-            continue
-
-        out_path.write_bytes(content)
-        vectors_map[filename] = {
+        expected_entry = {
             "profile": profile_name,
             "source": "in-repo-clean-room-python:scripts/generate-stage3-vectors.py",
             "seed": seed_label,
             "sha256": digest,
         }
+        if check_mode:
+            require(out_path.is_file(), f"Missing committed fixture {filename}")
+            existing = out_path.read_bytes()
+            require(existing == content, f"Fixture drift detected in {filename} (regenerate via {Path(__file__).name})")
+            require(vectors_map.get(filename) == expected_entry, f"Manifest metadata mismatch for {filename}")
+            continue
+
+        out_path.write_bytes(content)
+        vectors_map[filename] = expected_entry
         print(f"Wrote {filename} (profile={profile_name}, sha256={digest[:16]}...)")
 
     if check_mode:

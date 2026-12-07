@@ -33,6 +33,27 @@
       "expected": true
     },
     {
+      "label": "seckey-2-47b-proto-pad-boundary",
+      "publicKey": "47fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffc39e9f6",
+      "messageHex": "01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c43",
+      "signature": "b6b1605bde493e2d8edad806656b18e0d24cd258661f99b4a93f86e1adfdda9b5b23ce59629ca8320cdeeaf735471e047a61dfc172b31fa2c0aa3004f35ece3afae67c0b42f7598a9634e805285114ef11e72dd5796cf88bc9cf290f6162b6f2",
+      "expected": true
+    },
+    {
+      "label": "seckey-2-63b-proto-block-boundary",
+      "publicKey": "47fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffc39e9f6",
+      "messageHex": "020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4",
+      "signature": "0ddd18ad5764543f95d358fd273d10196acc19d9a6c7fe7957610c5fe01e106482d4368521b95e53b9ee73f93413d7a448dbc318d95d1a987fae6bb3d7e1ae7ac034cb93000524f8ab4d81ebf04f33776acebf2ef19763f7a056dae4af74ee7d",
+      "expected": true
+    },
+    {
+      "label": "seckey-2-64b-proto-block-boundary",
+      "publicKey": "47fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffc39e9f6",
+      "messageHex": "030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bc",
+      "signature": "f051bef28624ff80e30ff7de224d53fdaf1b5204c643598faf268e65af17b62b076c75bcb29831d9b25aad5dfa5980813d712ce98cc86e78c5828028a9e92f480d020bda0b451de77c4418890e570635abdd6db3a030886f2faf3d4fc518e7d1",
+      "expected": true
+    },
+    {
       "label": "seckey-3-111b-pad-boundary",
       "publicKey": "16c327671fb0fdcd32f85286ae0c83a2c93dedab1b3a129a2954a829f0826b14bba538a6f23c0022a2475d620bba1db0",
       "messageHex": "030e19242f3a45505b66717c87929da8b3bec9d4dfeaf5000b16212c37424d58636e79848f9aa5b0bbc6d1dce7f2fd08131e29343f4a55606b76818c97a2adb8c3ced9e4effa05101b26313c47525d68737e89949faab5c0cbd6e1ecf7020d18232e39444f5a65707b86919ca7b2bd",
@@ -249,7 +270,15 @@
       "expected": false
     },
     {
-      "label": "cross-profile-signature",
+      "label": "cross-profile-liftable-signature",
+      "reason": "cross-profile-liftable",
+      "publicKey": "b668b9d0f48c7bee6c17de4da7600a5754b4e02e4b6145734ef8e9bef9d65489480ad94f86c65cd1f01ba04bab68c6aa",
+      "messageHex": "73776966742d736563703338346b3120616476657273617269616c2074657374206d657373616765",
+      "signature": "b74e01ec211d2c4a9a3d84fb47789193e948fa802f8d878d9d2763d6351ed02f1beb3934c40bb83299ef2e475ffae98b0968b65d0e3352ba8743c6cd69f6327104fc910b8e48f340a5ea0806c48f7e857dc7f00812ab46a28274b63357e8d5fb",
+      "expected": false
+    },
+    {
+      "label": "cross-profile-generator-signature",
       "reason": "cross-profile",
       "publicKey": "a7b1e206f9d3d7f8a4f19de3de57a6692a6877201701c7af742de371bcbba9c4e77634f3ff4ad0c4a2ba9c395c21b3b7",
       "messageHex": "73776966742d736563703338346b3120616476657273617269616c2074657374206d657373616765",

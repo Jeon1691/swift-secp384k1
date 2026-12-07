@@ -1,6 +1,26 @@
 // Copyright the SwiftSecp384k1 contributors.
 // SPDX-License-Identifier: MIT
 
+/// Cached 96-byte BIP-340-style challenge tag prefixes (`SHA384(tag) || SHA384(tag)`),
+/// kept in the Schnorr layer so `SHA384` remains independent of curve profiles.
+enum SchnorrChallengePrefixCache {
+    static let roasbeefPrefix96 = SHA384.taggedPrefix96(
+        forTag: RoasbeefSecp384k1.parameters.challengeTag
+    )
+    static let callebtcPrefix96 = SHA384.taggedPrefix96(
+        forTag: CallebtcSecp384k1.parameters.challengeTag
+    )
+
+    static func makeChallengeHasher(for kind: CurveProfileKind) -> SHA384 {
+        switch kind {
+        case .roasbeef:
+            return SHA384(preloadedPrefix96: roasbeefPrefix96)
+        case .callebtc:
+            return SHA384(preloadedPrefix96: callebtcPrefix96)
+        }
+    }
+}
+
 /// Validated 96-byte experimental Schnorr signature (`R.x || s`) bound at compile time to `Profile`.
 ///
 /// Enforces canonical wire bounds at construction:
@@ -36,6 +56,21 @@ public struct SchnorrSignature<Profile: Secp384k1Profile>: Equatable, Hashable, 
         self.s = parsedS
     }
 
+    /// Constructs a signature from already-validated profile-bound canonical components.
+    ///
+    /// - Throws: ``SwiftSecp384k1Error/unsupportedProfile`` if `Profile` is not a library-verified built-in profile.
+    public init(
+        rCoordinate: CanonicalFieldBytes<Profile>,
+        sScalar: CanonicalScalarBytes<Profile>
+    ) throws {
+        guard Profile.verifiedKind != nil else {
+            throw SwiftSecp384k1Error.unsupportedProfile
+        }
+        self.r = FieldElement<Profile>(rCoordinate)
+        self.rBytes = rCoordinate.bytes
+        self.s = Scalar<Profile>(sScalar)
+    }
+
     /// Canonical 96-byte big-endian signature encoding (`R.x || s`).
     public var rawRepresentation: [UInt8] {
         var out = [UInt8]()
@@ -69,7 +104,7 @@ public struct SchnorrSignature<Profile: Secp384k1Profile>: Equatable, Hashable, 
 ///
 /// Verification rules shared by both ``RoasbeefSecp384k1`` (`secp384k1/challenge`) and
 /// ``CallebtcSecp384k1`` (`BIP0340-384/challenge`):
-/// 1. Arbitrary-length messages (including empty `[]`).
+/// 1. Arbitrary-length messages (including empty `[]`; hashing consumes all message bytes in `O(1)` memory).
 /// 2. Signature is 96 bytes (`r || s`) with strict `r < p` and `s < n` (`s == 0` permitted at parse).
 /// 3. Challenge `e = int_be(SHA384(prefix96 || r || P.x || msg)) mod n` (reduced modulo `n`).
 /// 4. Compute `R = [s]G + [-e mod n]P`, reject if `R` is infinity (`R.Z == 0`), and accept iff
@@ -89,7 +124,7 @@ public enum Schnorr<Profile: Secp384k1Profile>: Sendable {
         }
 
         // Compute e = TaggedHash384(Profile.challengeTag, r || P.x || message) mod n.
-        var hasher = SHA384.forChallengeTag(kind)
+        var hasher = SchnorrChallengePrefixCache.makeChallengeHasher(for: kind)
         hasher.update(signature.rBytes)
         hasher.update(publicKey.rawRepresentation)
         hasher.update(message)
@@ -108,6 +143,7 @@ public enum Schnorr<Profile: Secp384k1Profile>: Sendable {
             return false
         }
 
+        // Convert to affine to check even R.y (re-checking affineR.x == signature.r as defense-in-depth).
         guard let affineR = rPoint.toAffine() else {
             return false
         }
@@ -131,8 +167,8 @@ public enum Schnorr<Profile: Secp384k1Profile>: Sendable {
 
     /// One-shot verification from raw 96-byte `signature` and raw 48-byte x-only `publicKeyBytes`.
     ///
-    /// Returns `false` if `Profile` is unsupported, either byte buffer is malformed/out-of-range/off-curve,
-    /// or the Schnorr verification equation fails.
+    /// Parses the signature before lifting `publicKeyBytes` so malformed or out-of-range signatures
+    /// are rejected in `O(1)` without spending a modular square root on the public key.
     public static func verify<SignatureBytes: Collection, Message: Collection, PublicKeyBytes: Collection>(
         signature: SignatureBytes,
         for message: Message,
@@ -140,8 +176,8 @@ public enum Schnorr<Profile: Secp384k1Profile>: Sendable {
     ) -> Bool
     where SignatureBytes.Element == UInt8, Message.Element == UInt8, PublicKeyBytes.Element == UInt8 {
         guard
-            let parsedKey = try? XOnlyPublicKey<Profile>(rawRepresentation: publicKeyBytes),
-            let parsedSignature = try? SchnorrSignature<Profile>(rawRepresentation: signature)
+            let parsedSignature = try? SchnorrSignature<Profile>(rawRepresentation: signature),
+            let parsedKey = try? XOnlyPublicKey<Profile>(rawRepresentation: publicKeyBytes)
         else {
             return false
         }

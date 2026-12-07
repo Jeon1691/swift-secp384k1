@@ -50,13 +50,13 @@
       "profile": "roasbeef",
       "source": "in-repo-clean-room-python:scripts/generate-stage3-vectors.py",
       "seed": "swift-secp384k1:stage3:roasbeef:v1",
-      "sha256": "391cb3d6868d4130ecceab3a952f6a17d5d4960d55181ad40e3379412d270d4a"
+      "sha256": "3f10e68c26a62485f41735bdfb2285c96337bce113a67d1f0ad4d8a80b5d41ac"
     },
     "stage3-callebtc.json": {
       "profile": "callebtc",
       "source": "in-repo-clean-room-python:scripts/generate-stage3-vectors.py",
       "seed": "swift-secp384k1:stage3:callebtc:v1",
-      "sha256": "78bed2cd461cccdffa5b53d756751a386a6e0f9e89eefa3adb67f4895336a4de"
+      "sha256": "4f5edf83db71093fec32f4d828cfd968cccc3b1f7b071662b1e065a2301fd0d0"
     }
   }
 }

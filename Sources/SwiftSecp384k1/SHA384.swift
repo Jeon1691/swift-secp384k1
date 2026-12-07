@@ -3,9 +3,13 @@
 
 /// Pure Swift standard-library implementation of FIPS 180-4 SHA-384.
 ///
-/// Uses a 128-byte (1024-bit) message block, exact 128-bit big-endian bit-length framing,
-/// and supports zero-compression 96-byte BIP-340-style tagged-hash prefix preloading
-/// (`SHA384(tag) || SHA384(tag)` into `buffer[0..<96]` with `byteCount = 96`).
+/// Uses a 128-byte (1024-bit) message block, exact 128-bit big-endian bit-length framing
+/// (valid across the full FIPS 180-4 domain `< 2^125` bytes / `< 2^128` bits), and supports
+/// zero-compression 96-byte BIP-340-style tagged-hash prefix preloading (`buffer[0..<96]`,
+/// `byteCount = 96`).
+///
+/// `finalize()` is non-mutating (operates on a value snapshot), so repeated `finalize()` calls
+/// are idempotent and subsequent `update(_:)` calls continue cleanly from the unpadded state.
 struct SHA384: Sendable {
     static let blockByteCount = 128
     static let digestByteCount = CurveSpec.digestByteCount
@@ -51,13 +55,6 @@ struct SHA384: Sendable {
         0x4cc5_d4be_cb3e_42b6, 0x597f_299c_fc65_7e2a, 0x5fcb_6fab_3ad6_faec, 0x6c44_198c_4a47_5817,
     ]
 
-    private static let roasbeefChallengePrefix96 = taggedPrefix96(
-        forTag: RoasbeefSecp384k1.parameters.challengeTag
-    )
-    private static let callebtcChallengePrefix96 = taggedPrefix96(
-        forTag: CallebtcSecp384k1.parameters.challengeTag
-    )
-
     init() {}
 
     /// Initializes SHA-384 with a precomputed 96-byte BIP-340-style prefix (`SHA384(tag) || SHA384(tag)`).
@@ -71,16 +68,6 @@ struct SHA384: Sendable {
         }
         bufferCount = CurveSpec.taggedHashPrefixByteCount
         totalBytesLow = UInt64(CurveSpec.taggedHashPrefixByteCount)
-    }
-
-    /// Returns a SHA-384 hasher preloaded with the verified challenge tag prefix for `kind`.
-    static func forChallengeTag(_ kind: CurveProfileKind) -> Self {
-        switch kind {
-        case .roasbeef:
-            return Self(preloadedPrefix96: roasbeefChallengePrefix96)
-        case .callebtc:
-            return Self(preloadedPrefix96: callebtcChallengePrefix96)
-        }
     }
 
     /// Computes `SHA384(tag) || SHA384(tag)` (96 bytes) for UTF-8 domain-separation tag `tag`.
@@ -100,20 +87,30 @@ struct SHA384: Sendable {
         return hasher.finalize()
     }
 
-    /// Converts an exact 128-bit byte count `(bytesHigh, bytesLow)` into a 128-bit bit count.
+    /// Converts an exact 128-bit byte count `(bytesHigh, bytesLow)` within the FIPS 180-4 domain
+    /// (`bytesHigh < 2^61`, i.e., `< 2^125` total bytes) into a 128-bit bit count.
     static func encodeBitLength128(bytesLow: UInt64, bytesHigh: UInt64) -> (hi: UInt64, lo: UInt64) {
         let bitLo = bytesLow << 3
         let bitHi = (bytesHigh << 3) | (bytesLow >> 61)
         return (bitHi, bitLo)
     }
 
-    /// Streams arbitrary-length bytes into the SHA-384 state without allocating proportional copies.
+    /// Streams arbitrary-length bytes into the SHA-384 state in `O(1)` memory.
+    ///
+    /// Uses direct contiguous buffer access only for known stdlib contiguous types (`[UInt8]`,
+    /// `ArraySlice<UInt8>`, `ContiguousArray<UInt8>`), never requesting materialization via
+    /// `withContiguousStorageIfAvailable` on arbitrary generic `Collection`s.
     mutating func update<Bytes: Collection>(_ bytes: Bytes) where Bytes.Element == UInt8 {
-        let usedFastPath: Bool? = bytes.withContiguousStorageIfAvailable { storage in
-            updateContiguous(storage)
-            return true
+        if let array = bytes as? [UInt8] {
+            array.withUnsafeBufferPointer { updateContiguous($0) }
+            return
         }
-        if usedFastPath != nil {
+        if let slice = bytes as? ArraySlice<UInt8> {
+            slice.withUnsafeBufferPointer { updateContiguous($0) }
+            return
+        }
+        if let contiguous = bytes as? ContiguousArray<UInt8> {
+            contiguous.withUnsafeBufferPointer { updateContiguous($0) }
             return
         }
 
@@ -128,8 +125,13 @@ struct SHA384: Sendable {
         }
     }
 
-    /// Finalizes FIPS 180-4 padding and returns the 48-byte big-endian SHA-384 digest.
-    mutating func finalize() -> [UInt8] {
+    /// Returns the 48-byte big-endian SHA-384 digest from an immutable snapshot of the current state.
+    func finalize() -> [UInt8] {
+        var snapshot = self
+        return snapshot.finalizeInPlace()
+    }
+
+    private mutating func finalizeInPlace() -> [UInt8] {
         let (bitLengthHigh, bitLengthLow) = Self.encodeBitLength128(
             bytesLow: totalBytesLow,
             bytesHigh: totalBytesHigh
@@ -208,59 +210,61 @@ struct SHA384: Sendable {
     }
 
     private mutating func compressBufferedBlock() {
-        var w = [UInt64](repeating: 0, count: 80)
-        for index in 0..<16 {
-            w[index] = Self.loadBigEndianUInt64(buffer, offset: index * 8)
+        buffer.withUnsafeBufferPointer { storage in
+            compressBlock(from: storage, offset: 0)
         }
-        compressSchedule(&w)
     }
 
+    /// Compresses one 128-byte block using a stack-allocated 16-word rolling message schedule
+    /// (zero per-block heap allocation).
     private mutating func compressBlock(from storage: UnsafeBufferPointer<UInt8>, offset: Int) {
-        var w = [UInt64](repeating: 0, count: 80)
-        for index in 0..<16 {
-            w[index] = Self.loadBigEndianUInt64(storage, offset: offset + index * 8)
+        withUnsafeTemporaryAllocation(of: UInt64.self, capacity: 16) { w in
+            for index in 0..<16 {
+                w[index] = Self.loadBigEndianUInt64(storage, offset: offset + index * 8)
+            }
+
+            var a = h0
+            var b = h1
+            var c = h2
+            var d = h3
+            var e = h4
+            var f = h5
+            var g = h6
+            var h = h7
+
+            let constants = Self.roundConstants
+            for index in 0..<80 {
+                let word: UInt64
+                if index < 16 {
+                    word = w[index]
+                } else {
+                    let s0 = Self.sigma0(w[(index + 1) & 15])
+                    let s1 = Self.sigma1(w[(index + 14) & 15])
+                    let next = w[index & 15] &+ s0 &+ w[(index + 9) & 15] &+ s1
+                    w[index & 15] = next
+                    word = next
+                }
+                let t1 = h &+ Self.bigSigma1(e) &+ Self.choose(e, f, g) &+ constants[index] &+ word
+                let t2 = Self.bigSigma0(a) &+ Self.majority(a, b, c)
+                h = g
+                g = f
+                f = e
+                e = d &+ t1
+                d = c
+                c = b
+                b = a
+                a = t1 &+ t2
+            }
+
+            h0 &+= a
+            h1 &+= b
+            h2 &+= c
+            h3 &+= d
+            h4 &+= e
+            h5 &+= f
+            h6 &+= g
+            h7 &+= h
         }
-        compressSchedule(&w)
-    }
-
-    private mutating func compressSchedule(_ w: inout [UInt64]) {
-        for index in 16..<80 {
-            let s0 = Self.sigma0(w[index - 15])
-            let s1 = Self.sigma1(w[index - 2])
-            w[index] = w[index - 16] &+ s0 &+ w[index - 7] &+ s1
-        }
-
-        var a = h0
-        var b = h1
-        var c = h2
-        var d = h3
-        var e = h4
-        var f = h5
-        var g = h6
-        var h = h7
-
-        let constants = Self.roundConstants
-        for index in 0..<80 {
-            let t1 = h &+ Self.bigSigma1(e) &+ Self.choose(e, f, g) &+ constants[index] &+ w[index]
-            let t2 = Self.bigSigma0(a) &+ Self.majority(a, b, c)
-            h = g
-            g = f
-            f = e
-            e = d &+ t1
-            d = c
-            c = b
-            b = a
-            a = t1 &+ t2
-        }
-
-        h0 &+= a
-        h1 &+= b
-        h2 &+= c
-        h3 &+= d
-        h4 &+= e
-        h5 &+= f
-        h6 &+= g
-        h7 &+= h
     }
 
     @inline(__always)
@@ -296,14 +300,6 @@ struct SHA384: Sendable {
     @inline(__always)
     private static func sigma1(_ x: UInt64) -> UInt64 {
         rotr(x, 19) ^ rotr(x, 61) ^ (x >> 6)
-    }
-
-    private static func loadBigEndianUInt64(_ bytes: [UInt8], offset: Int) -> UInt64 {
-        var value: UInt64 = 0
-        for index in 0..<8 {
-            value = (value << 8) | UInt64(bytes[offset + index])
-        }
-        return value
     }
 
     private static func loadBigEndianUInt64(_ buffer: UnsafeBufferPointer<UInt8>, offset: Int) -> UInt64 {

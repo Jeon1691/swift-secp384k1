@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: MIT
 """Generate deterministic clean-room Stage 2 point arithmetic & x-only lifting test vectors in pure Python."""
 
+import argparse
 import hashlib
 import json
 from pathlib import Path
@@ -322,7 +323,10 @@ def build_profile_vectors(name: str, cfg: dict) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
-    check_mode = "--check" in (argv if argv is not None else sys.argv[1:])
+    parser = argparse.ArgumentParser(description="Generate or verify Stage 2 point arithmetic test vectors.")
+    parser.add_argument("--check", action="store_true", help="Verify committed fixtures and manifest without writing.")
+    args = parser.parse_args(argv)
+    check_mode = args.check
     root = Path(__file__).resolve().parent.parent
     vec_dir = root / "Tests" / "SwiftSecp384k1Tests" / "Vectors"
     manifest_path = vec_dir / "manifest.json"
@@ -335,21 +339,21 @@ def main(argv: list[str] | None = None) -> int:
         content = (json.dumps(payload, indent=2) + "\n").encode("utf-8")
         out_path = vec_dir / filename
         digest = hashlib.sha256(content).hexdigest()
-        if check_mode:
-            require(out_path.is_file(), f"Missing committed fixture {filename}")
-            existing = out_path.read_bytes()
-            require(existing == content, f"Fixture drift detected in {filename} (regenerate via {Path(__file__).name})")
-            entry = vectors_map.get(filename, {})
-            require(entry.get("sha256") == digest, f"Manifest sha256 mismatch for {filename}")
-            continue
-
-        out_path.write_bytes(content)
-        vectors_map[filename] = {
+        expected_entry = {
             "profile": name,
             "source": "in-repo-clean-room-python:scripts/generate-stage2-vectors.py",
             "seed": cfg["seed"],
             "sha256": digest,
         }
+        if check_mode:
+            require(out_path.is_file(), f"Missing committed fixture {filename}")
+            existing = out_path.read_bytes()
+            require(existing == content, f"Fixture drift detected in {filename} (regenerate via {Path(__file__).name})")
+            require(vectors_map.get(filename) == expected_entry, f"Manifest metadata mismatch for {filename}")
+            continue
+
+        out_path.write_bytes(content)
+        vectors_map[filename] = expected_entry
         print(
             f"Wrote {filename}: {len(payload['liftX'])} liftX, "
             f"{len(payload['pointDoubling'])} dbl, "
