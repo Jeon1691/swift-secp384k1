@@ -115,7 +115,40 @@ dual-profile `secp384k1` curve and Schnorr verifier pinned in
     hardening, `libFuzzer + ASan`, 5/5 GitHub Actions workflows, and SonarCloud
     Quality Gate Green (`A/A/A`, `0` vulnerabilities, `1.7%` new-code duplication)
 
+## Stage 6 — Full SEC 1 Public Keys, CT ECDH, 384-Bit MuSig2 & OSS Packaging (Completed in `v0.3.0`)
+
+- Designed and documented [ADR-003](docs/adr/ADR-003-ecdh-and-musig2.md) extending
+  `SwiftSecp384k1` with full curve public keys, constant-time ECDH, and complete
+  384-bit MuSig2 while maintaining zero external SwiftPM dependencies, zero
+  library `resources`, and zero `Foundation` linkage.
+- Implemented `PublicKey<Profile>` (`PublicKey.swift`: 49-byte compressed
+  `0x02`/`0x03 || x48` + 97-byte uncompressed `0x04 || x48 || y48`, BMM
+  invalid-curve enforcement, `SecretKey.compressedPublicKey`, `PublicKey.xOnly`,
+  `XOnlyPublicKey.compressedPublicKey`).
+- Implemented constant-time variable-base `[d]P` (`CTVariableBaseCore.scalarMultiplyPoint*CT`
+  with stack-allocated 16-entry full-table linear scan and `CTZeroizer` cleanup)
+  and `ECDH<Profile>` / `SharedSecret<Profile>` (`ECDH.swift`, matching MIT C
+  `callebtc/secp384k1@5ec1579` `secp384k1_ecdh` bit-for-bit).
+- Implemented complete 384-bit `MuSig2<Profile>` (`MuSig2.swift`, BIP-327-384:
+  `KeyAggContext` with plain EC & x-only tweaking, single-use unconditionally
+  consumed/wiped `SecretNonce`, `PublicNonce` 98B, extended `AggregatedNonce`
+  98B with `0x00^49` infinity encoding & `R = G` fallback, single-pass `Session`,
+  zero-branch CT `partialSign`, GLV-Strauss `verifyPartialSignature`, and
+  `aggregatePartialSignatures`, matching MIT C `callebtc/secp384k1@5ec1579`
+  `secp384k1_musig_*` 100% bit-for-bit).
+- Expanded CT security & OSS packaging:
+  - Multi-architecture Release WMO CT disassembly gate on **both** macOS `arm64`
+    and Linux `x86_64` (`scripts/check-ct-disassembly.sh --emit-disasm` /
+    `--audit-disasm` wired into `.github/workflows/security.yml`)
+  - Extended `dudect` Welch `t`-test to 14/14 checks (`ECDH` + `MuSig2.partialSign`),
+    expanded `FuzzTarget.swift` + synthetic Stage 6 seeds, and updated Consumer
+    & Benchmarks
+  - Zero-dependency DocC documentation catalog (`SwiftSecp384k1.docc`),
+    `.github/workflows/docs.yml` GitHub Pages static site deployment, `.spi.yml`
+    (Swift Package Index), and `README.md` status badges
+
 ## Explicitly Out of Scope
 
-- ECDSA, ECDH, Recovery, MuSig2, ElligatorSwift, Silent Payments, SEC 1 / DER
+- ECDSA, key recovery, ElligatorSwift, Silent Payments, DER / ASN.1 encoding
 - Production key management, wallet integration, or post-quantum claims
+- Alternate curve widths (`secp512k1`) and post-quantum migration tracks (separate initiatives)

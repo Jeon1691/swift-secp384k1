@@ -15,10 +15,20 @@ public enum SwiftSecp384k1Error: Error, Equatable, Sendable {
     case scalarOutOfRange
     /// X-coordinate does not correspond to a point on `y^2 = x^3 + b (mod p)` for the selected curve profile.
     case publicKeyNotOnCurve
+    /// SEC 1 compressed (`0x02`/`0x03`), uncompressed (`0x04`), or MuSig2 extended point prefix is invalid.
+    case invalidPublicKeyEncoding
     /// Caller supplied a custom ``Secp384k1Profile`` type other than the library-verified built-ins
     /// (``RoasbeefSecp384k1`` or ``CallebtcSecp384k1``).
     case unsupportedProfile
     /// Experimental Stage 5 signing or key generation aborted (CSPRNG retry exhaustion, degenerate
     /// nonce `k == 0`, or failed post-sign fault-injection self-verification).
     case signingFailed
+    /// Constant-time ECDH shared-secret derivation failed (unexpected point at infinity or internal fault).
+    case ecdhFailed
+    /// Single-use ``MuSig2/SecretNonce`` was already consumed by a prior signing attempt.
+    case nonceAlreadyUsed
+    /// Invalid 384-bit MuSig2 protocol input (empty key/nonce/partial-signature list, all-zero session
+    /// randomness, key missing from aggregation context, point-at-infinity aggregated/tweaked key, or
+    /// invalid partial signature).
+    case invalidMuSig2Input
 }

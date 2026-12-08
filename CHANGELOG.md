@@ -4,6 +4,56 @@ All notable changes to `SwiftSecp384k1` are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-08
+
+### Added
+- Stage 6 cryptographic protocol extensions ([ADR-003](docs/adr/ADR-003-ecdh-and-musig2.md)),
+  preserving zero external SwiftPM dependencies, zero library `resources`, and
+  zero `Foundation` linkage:
+  - **Full SEC 1 `PublicKey<Profile>` (`PublicKey.swift`)**: 49-byte compressed
+    (`0x02`/`0x03 || x48`) and 97-byte uncompressed (`0x04 || x48 || y48`)
+    encoding preserving exact `y`-parity, enforcing canonical `[0, p - 1]` bounds
+    and the Biehl–Meyer–Müller invalid-curve equation on every ingress, plus
+    `SecretKey<Profile>.compressedPublicKey`, `PublicKey<Profile>.xOnly`, and
+    `XOnlyPublicKey<Profile>.compressedPublicKey` (`~6.0–6.1 µs` compressed parse)
+  - **Constant-Time Variable-Base `[d]P` & `ECDH<Profile>` (`CTPoint.swift`, `ECDH.swift`)**:
+    concrete `@inline(never)` `CTVariableBaseCore.scalarMultiplyPoint*CT` using a
+    stack-allocated 16-entry projective table wiped via `CTZeroizer`, paired with
+    `ECDH<Profile>.sharedSecret(secretKey:publicKey:)` (`SHA384(parityByte || S.x_be48)`,
+    `~196–197 µs`, 100% bit-for-bit parity with MIT `callebtc/secp384k1@5ec1579`
+    `secp384k1_ecdh`), custom KDF closure overload, and heap-wiped/redacted/CT-`Equatable`
+    `SharedSecret<Profile>`
+  - **384-Bit `MuSig2<Profile>` (`MuSig2.swift`, BIP-327-384)**: `KeyAggContext`
+    with plain EC and x-only tweaking, single-use unconditionally-consumed/wiped
+    `SecretNonce` (with empty `CustomReflectable` mirror and `nonceAlreadyUsed`
+    guard), `PublicNonce` (98B), extended `AggregatedNonce` (98B with `0x00^49`
+    infinity encoding and `R = G` fallback), single-pass snapshotted `Session`,
+    zero-branch concrete CT `partialSign` (`0/0` branches on `arm64` & `x86_64`),
+    GLV-Strauss `verifyPartialSignature`, and `aggregatePartialSignatures` →
+    `SchnorrSignature<Profile>`, matching MIT `callebtc/secp384k1@5ec1579`
+    `secp384k1_musig_*` 100% bit-for-bit across untweaked, tweaked, duplicate-key,
+    and all-same scenarios
+- **Multi-Architecture Linux `x86_64` CT Disassembly CI Gate**: extended
+  `scripts/check-ct-disassembly.sh` with `--emit-disasm` / `--audit-disasm` and
+  wired `audit-ct-disassembly-linux` into `.github/workflows/security.yml` to
+  enforce 0 unspecialized generic CT kernels, 0/0 branches on Stage 5–6 CT
+  arithmetic/point/signing/MuSig2 kernels, and verified `CTZeroizer.zeroize`
+  relocation targets on both macOS `arm64` and Linux `x86_64`.
+- **Stage 6 Verification & Audits**: hardened after dual read-only peer review by
+  Claude & Codex (in-place caller `sessionRandomness` zeroing, `Session`↔`KeyAggContext`
+  binding, `!Sendable` single-threaded `SecretNonce`, `zeroizePOD` intermediate wipes,
+  non-vacuous x86_64 zero-store & direct-call relocation disassembly audit);
+  `Stage6ProtocolsTests.swift` (`50/50` tests, `97.59%` line coverage), extended
+  `Benchmarks/CTTimingAudit` (`16/16` `dudect` Welch `t`-test checks pass with
+  `|t_p95| <= 2.12`), extended Stage 6 benchmarks, Consumer smoke test,
+  `libFuzzer + ASan` Stage 6 oracle + 4 synthetic seeds, and
+  `reproduce-upstream-checks.sh --schnorr` MIT C ECDH + MuSig2 parity checks.
+- **Open-Source Package Polish**: zero-dependency DocC documentation catalog
+  (`Sources/SwiftSecp384k1/SwiftSecp384k1.docc/SwiftSecp384k1.md`),
+  `.github/workflows/docs.yml` static GitHub Pages deployment via native
+  `xcodebuild docbuild` + `xcrun docc`, `.spi.yml` (Swift Package Index), and
+  `README.md` CI/Security/Docs/CodeQL/Scorecard/SonarCloud badges.
+
 ## [0.2.0] - 2026-12-08
 
 ### Added

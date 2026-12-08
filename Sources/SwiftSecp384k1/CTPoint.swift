@@ -235,6 +235,166 @@ struct CTProjectivePoint<Profile: Secp384k1Profile>: Sendable {
         }
         return selected
     }
+
+    /// Constant-time arbitrary-point scalar multiplication `[scalar]point` using a stack-allocated
+    /// 16-entry projective table `[0]P ... [15]P` and full 16-entry linear scan (`scanTable16CT`).
+    ///
+    /// Dispatches to concrete `RoasbeefSecp384k1` / `CallebtcSecp384k1` specializations so WMO calls
+    /// the zero-branch specialized `doubledCT` and `addingCT` kernels directly with zero generic
+    /// witness dispatch, and wipes the stack table and scalar limbs in `defer` via `CTZeroizer`.
+    static func scalarMultiplyPointCT(
+        _ scalar: CTScalar<Profile>,
+        point: AffinePoint<Profile>
+    ) -> Self {
+        guard let kind = Profile.verifiedKind else {
+            preconditionFailure("Unsupported Secp384k1Profile in scalarMultiplyPointCT")
+        }
+        switch kind {
+        case .roasbeef:
+            let res = CTVariableBaseCore.scalarMultiplyPointRoasbeefCT(
+                scalar.limbs,
+                x: point.x.limbs,
+                y: point.y.limbs
+            )
+            guard let typed = res as? Self else {
+                preconditionFailure("CT variable-base multiply profile cast mismatch for RoasbeefSecp384k1")
+            }
+            return typed
+        case .callebtc:
+            let res = CTVariableBaseCore.scalarMultiplyPointCallebtcCT(
+                scalar.limbs,
+                x: point.x.limbs,
+                y: point.y.limbs
+            )
+            guard let typed = res as? Self else {
+                preconditionFailure("CT variable-base multiply profile cast mismatch for CallebtcSecp384k1")
+            }
+            return typed
+        }
+    }
+
+    @inline(__always)
+    static func scalarMultiplyPointImpl(
+        _ limbs: UInt384Limbs,
+        x: UInt384Limbs,
+        y: UInt384Limbs
+    ) -> Self {
+        var secretLimbs = limbs
+        defer { CTZeroizer.zeroize(&secretLimbs) }
+
+        return withUnsafeTemporaryAllocation(of: RawCTProjectivePoint.self, capacity: 16) { table in
+            defer {
+                if let base = table.baseAddress {
+                    CTZeroizer.zeroize(
+                        UnsafeMutableRawPointer(base),
+                        count: 16 * MemoryLayout<RawCTProjectivePoint>.stride
+                    )
+                }
+            }
+            buildVariableBaseTable(table, x: x, y: y)
+            guard let basePtr = table.baseAddress else {
+                preconditionFailure("Empty CT variable-base table")
+            }
+            return runVariableBaseLadder(secretLimbs, basePtr: UnsafePointer(basePtr))
+        }
+    }
+
+    @inline(__always)
+    private static func buildVariableBaseTable(
+        _ table: UnsafeMutableBufferPointer<RawCTProjectivePoint>,
+        x: UInt384Limbs,
+        y: UInt384Limbs
+    ) {
+        let inf = Self.infinity
+        let pProj = Self(
+            x: CTFieldElement<Profile>(canonical: x),
+            y: CTFieldElement<Profile>(canonical: y),
+            z: .one
+        )
+        table.initializeElement(
+            at: 0,
+            to: RawCTProjectivePoint(x: inf.x.limbs, y: inf.y.limbs, z: inf.z.limbs)
+        )
+        table.initializeElement(
+            at: 1,
+            to: RawCTProjectivePoint(x: pProj.x.limbs, y: pProj.y.limbs, z: pProj.z.limbs)
+        )
+        var multiple = pProj
+        for idx in 2..<16 {
+            multiple = multiple.addingCT(pProj)
+            table.initializeElement(
+                at: idx,
+                to: RawCTProjectivePoint(
+                    x: multiple.x.limbs,
+                    y: multiple.y.limbs,
+                    z: multiple.z.limbs
+                )
+            )
+        }
+        CTZeroizer.zeroize(&multiple)
+    }
+
+    @inline(__always)
+    private static func runVariableBaseLadder(
+        _ secretLimbs: UInt384Limbs,
+        basePtr: UnsafePointer<RawCTProjectivePoint>
+    ) -> Self {
+        var acc = Self.infinity
+        withUnsafeTemporaryAllocation(of: UInt64.self, capacity: 6) { words in
+            defer {
+                if let wordBase = words.baseAddress {
+                    CTZeroizer.zeroize(
+                        UnsafeMutableRawPointer(wordBase),
+                        count: 6 * MemoryLayout<UInt64>.stride
+                    )
+                }
+            }
+            words.initializeElement(at: 0, to: secretLimbs.l5)
+            words.initializeElement(at: 1, to: secretLimbs.l4)
+            words.initializeElement(at: 2, to: secretLimbs.l3)
+            words.initializeElement(at: 3, to: secretLimbs.l2)
+            words.initializeElement(at: 4, to: secretLimbs.l1)
+            words.initializeElement(at: 5, to: secretLimbs.l0)
+            for limbIndex in 0..<6 {
+                var word = words[limbIndex]
+                defer { CTZeroizer.zeroize(&word) }
+                var shift: UInt64 = 60
+                for step in 0..<16 {
+                    if limbIndex > 0 || step > 0 {
+                        acc = acc.doubledCT()
+                        acc = acc.doubledCT()
+                        acc = acc.doubledCT()
+                        acc = acc.doubledCT()
+                    }
+                    let nibble = (word >> shift) & 0xF
+                    acc = acc.addingCT(scanTable16CT(basePtr: basePtr, tableOffset: 0, nibble: nibble))
+                    shift &-= 4
+                }
+            }
+        }
+        return acc
+    }
+}
+
+/// Concrete `@inline(never)` variable-base CT scalar multiplication entry points for both profiles.
+enum CTVariableBaseCore {
+    @inline(never)
+    static func scalarMultiplyPointRoasbeefCT(
+        _ limbs: UInt384Limbs,
+        x: UInt384Limbs,
+        y: UInt384Limbs
+    ) -> CTProjectivePoint<RoasbeefSecp384k1> {
+        CTProjectivePoint<RoasbeefSecp384k1>.scalarMultiplyPointImpl(limbs, x: x, y: y)
+    }
+
+    @inline(never)
+    static func scalarMultiplyPointCallebtcCT(
+        _ limbs: UInt384Limbs,
+        x: UInt384Limbs,
+        y: UInt384Limbs
+    ) -> CTProjectivePoint<CallebtcSecp384k1> {
+        CTProjectivePoint<CallebtcSecp384k1>.scalarMultiplyPointImpl(limbs, x: x, y: y)
+    }
 }
 
 /// Profile-neutral raw storage for cached CT projective generator table entries (`x`, `y`, `z` limbs).

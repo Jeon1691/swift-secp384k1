@@ -11,13 +11,18 @@
 - **Not post-quantum:** Like all elliptic-curve schemes, discrete logarithms on
   these curves fall to Shor's algorithm.
 - **Experimental scope:** Covers compile-time isolated dual-profile x-only
-  public-key parsing, Schnorr verification, randomized batch verification
-  (`v0.1.0`), and an experimental dedicated constant-time signing layer
+  and full SEC 1 public-key parsing (`XOnlyPublicKey<Profile>`,
+  `PublicKey<Profile>`), Schnorr verification and randomized batch verification
+  (`v0.1.0`), an experimental dedicated constant-time signing layer
   (`SecretKey<Profile>` and `Schnorr<Profile>.sign`, Stage 5; see
-  [ADR-002](adr/ADR-002-constant-time-signing-layer.md)). ECDSA, ECDH, key
-  recovery, MuSig2, and wallet/asset integration remain explicitly out of scope.
-  Only synthetic test keys are permitted in fixtures and tests; do **not** use
-  this library to secure real funds without independent binary/hardware audits.
+  [ADR-002](adr/ADR-002-constant-time-signing-layer.md)), constant-time ECDH
+  (`ECDH<Profile>`, `SharedSecret<Profile>`), and 384-bit MuSig2
+  (`MuSig2<Profile>`, BIP-327-384, Stage 6; see
+  [ADR-003](adr/ADR-003-ecdh-and-musig2.md)). ECDSA, key recovery,
+  ElligatorSwift, Silent Payments, and wallet/asset integration remain
+  explicitly out of scope. Only synthetic test keys are permitted in fixtures
+  and tests; do **not** use this library to secure real funds without
+  independent binary/hardware audits.
 
 ## Trust Boundaries
 
@@ -42,25 +47,29 @@
   a tamper-on-accept oracle) under Linux `libFuzzer + ASan` in CI
   (`.github/workflows/security.yml`).
 
-## Timing & Side-Channel Boundary (Stages 4 & 5)
+## Timing & Side-Channel Boundary (Stages 4, 5 & 6)
 
 `SwiftSecp384k1` strictly separates **Stage 4 public-input verification fast
-paths** (variable-time; never call on secret data) from **Stage 5 dedicated
-constant-time signing primitives** (`CTArithmetic.swift`, `CTPoint.swift`,
-`SecretKey.swift`, `SchnorrSign.swift`; see
-[ADR-002](adr/ADR-002-constant-time-signing-layer.md)):
+paths** (variable-time; never call on secret data) from **Stage 5–6 dedicated
+constant-time primitives** (`CTArithmetic.swift`, `CTPoint.swift`,
+`SecretKey.swift`, `SchnorrSign.swift`, `ECDH.swift`, `MuSig2.swift`; see
+[ADR-002](adr/ADR-002-constant-time-signing-layer.md) and
+[ADR-003](adr/ADR-003-ecdh-and-musig2.md)):
 
 - **Public verification primitives (Stage 4) are NOT constant-time:** Do not
   pass secret scalars, secret nonces, or private keys to `FieldElement`,
   `SafeGCD`, `GLV`, `JacobianPoint`, or `PippengerMSM`.
-- **Stage 5 constant-time signing layer:** Uses `@_optimize(none) @inline(never)`
-  `CTMask.barrier`, pure bitwise `LimbArithmetic` (zero `Bool` carry/borrow
-  branches), branch-free `CTFieldElement` / `CTScalar`, Renes–Costello–Batina
-  (2015) exception-free complete projective formulas (`Algorithm 7` / `9`),
-  4×16 strided comb full-table linear scans, CT Fermat inversion, explicit
-  `CTZeroizer` secret wiping (including `SecretKey.Storage.deinit` and
-  `SHA384.finalizeAndWipe`), and a post-sign fault-injection `verify` check
-  (which runs solely on the already-public `(R.x, s, P, message)` tuple).
+- **Stage 5–6 constant-time signing, ECDH & MuSig2 layer:** Uses
+  `@_optimize(none) @inline(never)` `CTMask.barrier`, pure bitwise
+  `CTLimbCarryKernel` (zero `Bool` carry/borrow branches), branch-free
+  `CTFieldElement` / `CTScalar`, Renes–Costello–Batina (2015) exception-free
+  complete projective formulas (`Algorithm 7` / `9`), 4×16 strided comb
+  full-table linear scans (`scalarMultiplyGeneratorCT`) and stack-allocated
+  16-entry full-table linear scans (`scalarMultiplyPointCT` for ECDH), CT Fermat
+  inversion, explicit `CTZeroizer` secret wiping (including `SecretKey.Storage.deinit`,
+  `SharedSecret.Storage.deinit`, `MuSig2.SecretNonce.Storage.deinit`, and
+  `SHA384.finalizeAndWipe`), single-use consumed-before-math `MuSig2.SecretNonce`,
+  and a post-sign fault-injection `verify` check on `Schnorr.sign`.
 - **Honest pure-Swift / LLVM caveat:** Pure Swift does not provide a formal
   language-level constant-time or complete register/stack-spill erasure
   guarantee across future LLVM versions or target microarchitectures. CT
@@ -68,23 +77,25 @@ constant-time signing primitives** (`CTArithmetic.swift`, `CTPoint.swift`,
   builds (not Debug builds), and under an active physical fault attacker who
   can measure timing of rejected faulted outputs, dedicated hardware
   countermeasures remain required beyond the public-output fault-injection
-  `verify` check. Stage 5 pairs CT construction with:
-  1. **Automated Release disassembly + relocation gate
-     (`scripts/check-ct-disassembly.sh`, wired into `.github/workflows/security.yml`)**
-     verifying **0 unspecialized generic CT kernels**, **0/0 conditional
-     branches & 0 indirect jump tables** on specialized `CTMask.barrier`,
-     `LimbArithmetic.{add,subtract,multiplyByWord}`,
-     `CTFieldElement.{multiplied,squared}`, `CTProjectivePoint.{doubledCT,addingCT,toAffineCT}`,
-     and `CTSigningCore.finalizeScalar{Roasbeef,Callebtc}` (with `multiplyFull`
-     and `squareFull` inlined into and transitively audited via `multiplied`,
-     `squared`, and `finalizeScalar`), bounded public-loop branches on
-     `CTFieldElement.inverseCT` / `scanTable16CT` / `scalarMultiplyFromTable`,
-     and exact `CTZeroizer.zeroize` relocation call targets in
-     `SecretKey.Storage.deinit`, `SHA384.wipe`, and `SHA384.compressBlock`.
+  `verify` check. Stages 5–6 pair CT construction with:
+  1. **Multi-architecture Release disassembly + relocation gate
+     (`scripts/check-ct-disassembly.sh`, wired into `.github/workflows/security.yml`
+     on both macOS `arm64` and Linux `x86_64`)** verifying **0 unspecialized
+     generic CT kernels**, **0/0 conditional branches & 0 indirect jump tables**
+     on specialized `CTMask.barrier`, `CTFieldElement.{multiplied,squared}`,
+     `CTProjectivePoint.{doubledCT,addingCT,toAffineCT}`,
+     `CTSigningCore.finalizeScalar{Roasbeef,Callebtc}`, and
+     `CTSigningCore.muSig2PartialSign{Roasbeef,Callebtc}`, bounded public-loop
+     branches on `CTFieldElement.inverseCT` / `scanTable16CT` /
+     `scalarMultiplyFromTable` / `CTVariableBaseCore.scalarMultiplyPoint`, and
+     exact `CTZeroizer.zeroize` relocation call targets in
+     `SecretKey.Storage.deinit`, `SharedSecret.Storage.deinit`,
+     `MuSig2.SecretNonce.Storage.deinit`, `CTVariableBaseCore.scalarMultiplyPoint`,
+     `SHA384.wipe`, and `SHA384.compressBlock`.
   2. **Release `dudect` statistical timing audit (`Benchmarks/CTTimingAudit`)**
-     verifying 95%- and 99%-cropped `|t| < 4.5` across all 10 adversarial-vs-random
-     test cases (`34,000` interleaved samples) on both profiles
-     (`docs/benchmarks.md` §4.2).
+     verifying 95%- and 99%-cropped `|t| < 4.5` across all 16 adversarial-vs-random
+     test cases (`54,000` interleaved samples) on both profiles
+     (`docs/benchmarks.md` §4.2 & §5.2).
 
 ### Per-Primitive Timing Classification
 
@@ -94,8 +105,11 @@ constant-time signing primitives** (`CTArithmetic.swift`, `CTPoint.swift`,
 | `LimbArithmetic` (`add`, `subtract`, `multiplyByWord`; `multiplyFull`/`squareFull` transitively via callers) | Pure bitwise carry/borrow arithmetic (`0/0` conditional branches in Release WMO disassembly). | **Yes (Release CT-audited)** |
 | `CTFieldElement` (`adding`, `subtracting`, `multiplied`, `squared`, `inverseCT`) | Branch-free canonical `[0, p - 1]` ops (`0/0` branches) + public-exponent Fermat inversion (`|t| < 1.9` in `dudect`). | **Yes (CT-audited)** |
 | `CTScalar` (`adding`, `negated`, `subtracting`, `multiplied`, `CTSigningCore.finalizeScalar*`) | Straight-line 4-round `D = 2^384 - n` reduction with `CTMask.barrier` (`0/0` branches in `finalizeScalar*`). | **Yes (CT-audited)** |
-| `CTProjectivePoint` (`doubledCT`, `addingCT`, `toAffineCT`, `scalarMultiplyGeneratorCT`) | Complete RCB formulas (`0/0` branches) + 4×16 full-table linear scan (`scanTable16CT` 1 loop branch; `|t| < 1.4` in `dudect`). | **Yes (CT-audited)** |
-| `SecretKey` / `Schnorr.sign*` (`sign`, `signDeterministic`, `signRawCT`) | Isolated Stage 5 CT core + `CTZeroizer` heap/stack/SHA-384 wiping + post-sign public-output fault-injection `verify` (`|t| < 2.0` across all 10 `dudect` checks). | **Yes (experimental, CT-audited)** |
+| `CTProjectivePoint` (`doubledCT`, `addingCT`, `toAffineCT`, `scalarMultiplyGeneratorCT`, `scalarMultiplyPointCT`) | Complete RCB formulas (`0/0` branches) + 4×16 fixed-base & 16-entry variable-base full-table linear scans (`scanTable16CT` 1 loop branch; stack table zeroized via `CTZeroizer`). | **Yes (CT-audited)** |
+| `SecretKey` / `Schnorr.sign*` (`sign`, `signDeterministic`, `signRawCT`) | Isolated Stage 5 CT core + `CTZeroizer` heap/stack/SHA-384 wiping + post-sign public-output fault-injection `verify` (`|t| < 2.5` across all `dudect` checks). | **Yes (experimental, CT-audited)** |
+| `ECDH.sharedSecret` / `SharedSecret` | Variable-base CT `[d]P` (`CTVariableBaseCore.scalarMultiplyPoint`) + CT Fermat affine conversion + `SHA384.finalizeAndWipe()` + `SharedSecret.Storage.deinit` zeroizer (`|t_p95| <= 2.12` in `dudect`). | **Yes (experimental, CT-audited)** |
+| `MuSig2.generateNonce` / `SecretNonce` / `MuSig2.partialSign` | CT `[k1]G`/`[k2]G`, in-place caller entropy zeroing, single-use `!Sendable` unconditionally-consumed `SecretNonce` wiped via `CTZeroizer`, and concrete `CTSigningCore.muSig2PartialSign*` (`0` secret branches + `zeroizePOD` intermediate wipes on `arm64` & `x86_64`, `|t_p95| <= 1.04` in `dudect`). | **Yes (experimental, CT-audited)** |
+| `MuSig2.KeyAggContext` / `aggregateNonces` / `Session` / `verifyPartialSignature` | **Variable-time:** public key aggregation, public tweaks, and GLV-Strauss partial signature verification. Public inputs only. | **No** |
 | `FieldElement.inversePublicVarTime()` / `inverseSafeGCDVar()` | **Variable-time:** early exit when `g == 0`, `trailingZeroBitCount` jumps, final sign branch `f.l6 < 0`. Public verification coordinates only. | **No** |
 | `FieldElement.inverseSafeGCDFixed()` | Fixed `15 × 60 = 900` `divsteps2` iterations with source-level branch-free inner step & `normalizedModulo`; entry/exit checks branch and LLVM assembly is not CT-audited. | **No** |
 | `FieldElement.inverseFermat()` | Fixed addition chain; underlying `FieldElement` reductions branch on carry. | **No** |

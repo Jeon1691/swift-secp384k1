@@ -9,9 +9,9 @@
 /// - **Strict canonical range:** enforces `1 <= d < n` (`0` and `>= n` throw
 ///   ``SwiftSecp384k1Error/scalarOutOfRange``).
 /// - **Constant-time public-key derivation:** computes `P = [d]G` and even-`y` normalized signing
-///   scalar `d'` once at initialization via ``CTProjectivePoint/scalarMultiplyGeneratorCT(_:)``.
+///   scalar `d'` once at initialization via `CTProjectivePoint.scalarMultiplyGeneratorCT(_:)`.
 /// - **Automatic zeroization:** raw secret bytes and `d'` reside in a reference-counted heap buffer
-///   that is wiped with ``CTZeroizer`` when the last reference is deallocated.
+///   that is wiped with `CTZeroizer` when the last reference is deallocated.
 /// - **Leakage resistance:** intentionally omits `Hashable`, implements `==` in constant time,
 ///   redacts `description` / `debugDescription`, and provides an empty `CustomReflectable` mirror so
 ///   `Mirror` and `dump()` cannot inspect private scalar limbs or raw storage.
@@ -24,11 +24,13 @@ public struct SecretKey<Profile: Secp384k1Profile>: Equatable, Sendable, CustomS
         let rawBytes: UnsafeMutableBufferPointer<UInt8>
         var evenYSecretLimbs: UInt384Limbs
         let publicKey: XOnlyPublicKey<Profile>
+        let compressedPublicKey: PublicKey<Profile>
 
         init(
             rawBytesCopyFrom source: [UInt8],
             evenYSecretLimbs: UInt384Limbs,
-            publicKey: XOnlyPublicKey<Profile>
+            publicKey: XOnlyPublicKey<Profile>,
+            compressedPublicKey: PublicKey<Profile>
         ) {
             precondition(source.count == CurveSpec.scalarByteCount)
             let buf = UnsafeMutableBufferPointer<UInt8>.allocate(capacity: CurveSpec.scalarByteCount)
@@ -38,6 +40,7 @@ public struct SecretKey<Profile: Secp384k1Profile>: Equatable, Sendable, CustomS
             self.rawBytes = buf
             self.evenYSecretLimbs = evenYSecretLimbs
             self.publicKey = publicKey
+            self.compressedPublicKey = compressedPublicKey
         }
 
         var customMirror: Mirror {
@@ -68,18 +71,7 @@ public struct SecretKey<Profile: Secp384k1Profile>: Equatable, Sendable, CustomS
         defer { CTZeroizer.zeroize(&candidate) }
 
         for _ in 0..<1_024 {
-            for wordIndex in 0..<6 {
-                let word = rng.next()
-                let base = wordIndex * 8
-                candidate[base] = UInt8(truncatingIfNeeded: word >> 56)
-                candidate[base + 1] = UInt8(truncatingIfNeeded: word >> 48)
-                candidate[base + 2] = UInt8(truncatingIfNeeded: word >> 40)
-                candidate[base + 3] = UInt8(truncatingIfNeeded: word >> 32)
-                candidate[base + 4] = UInt8(truncatingIfNeeded: word >> 24)
-                candidate[base + 5] = UInt8(truncatingIfNeeded: word >> 16)
-                candidate[base + 6] = UInt8(truncatingIfNeeded: word >> 8)
-                candidate[base + 7] = UInt8(truncatingIfNeeded: word)
-            }
+            CTRandom.fill48Bytes(&candidate, using: &rng)
             var limbs = UInt384Limbs(unchecked48BigEndianBytes: candidate)
             defer { CTZeroizer.zeroize(&limbs) }
             let isNonZero = ~CTMask.limbsIsZeroMask(limbs)
@@ -122,9 +114,25 @@ public struct SecretKey<Profile: Secp384k1Profile>: Equatable, Sendable, CustomS
         storage.publicKey
     }
 
+    /// The validated full SEC 1 compressed public key (`[d]G`, preserving exact `y` parity)
+    /// derived in constant time (required by ``ECDH`` and ``MuSig2``).
+    public var compressedPublicKey: PublicKey<Profile> {
+        storage.compressedPublicKey
+    }
+
     /// Internal even-`y` normalized secret scalar `d'` (`d` if `[d]G.y` is even, `n - d` if odd).
     var evenYSecretLimbs: UInt384Limbs {
         storage.evenYSecretLimbs
+    }
+
+    /// Provides scoped access to the raw canonical secret scalar limbs `d` (`1 <= d < n`), wiping the
+    /// transient stack copy before returning (used by Stage 6 ``ECDH`` and ``MuSig2``).
+    func withRawSecretLimbs<R>(_ body: (UInt384Limbs) throws -> R) rethrows -> R {
+        try withExtendedLifetime(storage) {
+            var limbs = UInt384Limbs(unchecked48BigEndianBuffer: UnsafeBufferPointer(storage.rawBytes))
+            defer { CTZeroizer.zeroize(&limbs) }
+            return try body(limbs)
+        }
     }
 
     /// Provides scoped, zero-copy read access to the 48-byte big-endian secret scalar.
@@ -166,23 +174,43 @@ public struct SecretKey<Profile: Secp384k1Profile>: Equatable, Sendable, CustomS
     ) throws -> Storage {
         switch kind {
         case .roasbeef:
-            var (evenYLimbs, concretePub) = try CTSigningCore.derivePublicKeyAndEvenSecretRoasbeef(
-                secretLimbs: limbs
-            )
+            var (evenYLimbs, concretePub, concreteCompressed) =
+                try CTSigningCore
+                .derivePublicKeyAndEvenSecretRoasbeef(
+                    secretLimbs: limbs
+                )
             defer { CTZeroizer.zeroize(&evenYLimbs) }
-            guard let typedPub = concretePub as? XOnlyPublicKey<Profile> else {
+            guard
+                let typedPub = concretePub as? XOnlyPublicKey<Profile>,
+                let typedCompressed = concreteCompressed as? PublicKey<Profile>
+            else {
                 throw SwiftSecp384k1Error.signingFailed
             }
-            return Storage(rawBytesCopyFrom: raw, evenYSecretLimbs: evenYLimbs, publicKey: typedPub)
+            return Storage(
+                rawBytesCopyFrom: raw,
+                evenYSecretLimbs: evenYLimbs,
+                publicKey: typedPub,
+                compressedPublicKey: typedCompressed
+            )
         case .callebtc:
-            var (evenYLimbs, concretePub) = try CTSigningCore.derivePublicKeyAndEvenSecretCallebtc(
-                secretLimbs: limbs
-            )
+            var (evenYLimbs, concretePub, concreteCompressed) =
+                try CTSigningCore
+                .derivePublicKeyAndEvenSecretCallebtc(
+                    secretLimbs: limbs
+                )
             defer { CTZeroizer.zeroize(&evenYLimbs) }
-            guard let typedPub = concretePub as? XOnlyPublicKey<Profile> else {
+            guard
+                let typedPub = concretePub as? XOnlyPublicKey<Profile>,
+                let typedCompressed = concreteCompressed as? PublicKey<Profile>
+            else {
                 throw SwiftSecp384k1Error.signingFailed
             }
-            return Storage(rawBytesCopyFrom: raw, evenYSecretLimbs: evenYLimbs, publicKey: typedPub)
+            return Storage(
+                rawBytesCopyFrom: raw,
+                evenYSecretLimbs: evenYLimbs,
+                publicKey: typedPub,
+                compressedPublicKey: typedCompressed
+            )
         }
     }
 }

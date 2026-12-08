@@ -129,6 +129,11 @@ struct SHA384: Sendable {
         }
     }
 
+    /// Streams a contiguous byte buffer directly into the SHA-384 state without allocating a copy.
+    mutating func update(_ storage: UnsafeBufferPointer<UInt8>) {
+        updateContiguous(storage)
+    }
+
     /// Returns the 48-byte big-endian SHA-384 digest from an immutable snapshot of the current state.
     func finalize() -> [UInt8] {
         var snapshot = self

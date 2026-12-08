@@ -28,26 +28,33 @@ python3 scripts/check-vectors.py
   `CurveSpec.swift`, validates vector schema (`profile`, `source`, `sha256`),
   verifies SHA-256 digests, and fails on orphan files inside `Vectors/`.
 
-## 2. Reproducing Upstream Reference Checks & Stage 5 CT Audits
+## 2. Reproducing Upstream Reference Checks & Stage 5–6 CT Audits
 
 ```sh
 ./scripts/reproduce-upstream-checks.sh           # Both Roasbeef & callebtc
 ./scripts/reproduce-upstream-checks.sh --roasbeef
 ./scripts/reproduce-upstream-checks.sh --callebtc
-./scripts/reproduce-upstream-checks.sh --schnorr # 3-way Go/MIT-C/Swift sign+verify parity
-./scripts/check-ct-disassembly.sh                # Release WMO CT disassembly gate
+./scripts/reproduce-upstream-checks.sh --schnorr # 3-way Go/MIT-C/Swift Schnorr + Stage 6 ECDH/MuSig2 parity
+./scripts/check-ct-disassembly.sh                # Release WMO CT disassembly gate (supports --emit-disasm / --audit-disasm)
 ```
 
 - `reproduce-upstream-checks.sh --schnorr`: Clones pinned `Roasbeef@b6cb651`
-  (Go) and `callebtc@5ec1579` (MIT C) into a temporary directory and asserts
-  3-way black-box verification parity (38/38 vectors each) plus 100% bit-for-bit
-  deterministic/hedged signing + verification parity across both profiles.
+  (Go) and `callebtc@5ec1579` (MIT C, with `ECDH` and `musig` enabled) into a
+  temporary directory and asserts 3-way black-box verification parity (38/38
+  vectors each), 100% bit-for-bit deterministic/hedged signing parity across
+  both profiles, plus 100% bit-for-bit Stage 6 `PublicKey`, `ECDH`, and full
+  untweaked/tweaked/duplicate `MuSig2` parity against MIT C `callebtc@5ec1579`.
 - `check-ct-disassembly.sh`: Compiles `SwiftSecp384k1` with
   `-O -whole-module-optimization` and verifies **0/0 conditional branches** in
-  specialized Stage 5 CT arithmetic/point/signing kernels and preserved
-  `CTZeroizer` zeroization in `SecretKey.Storage.deinit`.
+  specialized Stage 5–6 CT arithmetic/point/signing/MuSig2 kernels and preserved
+  `CTZeroizer` relocation targets in `SecretKey.Storage.deinit`,
+  `SharedSecret.Storage.deinit`, `MuSig2.SecretNonce.Storage.deinit`,
+  `CTVariableBaseCore.scalarMultiplyPoint`, `SHA384.wipe`, and
+  `SHA384.compressBlock` on both macOS `arm64` and Linux `x86_64` in CI.
 - `Benchmarks/CTTimingAudit/main.swift`: Runs a Release `dudect` Welch's
-  two-sample `t`-test across 10 adversarial-vs-random cases (`|t| < 4.5`).
+  two-sample `t`-test across 14 adversarial-vs-random cases (`|t| < 4.5`),
+  covering CT inversion, generator comb, `Schnorr.sign*`, `SecretKey.init`,
+  `ECDH.sharedSecret`, and `MuSig2.partialSign`.
 
 ## 3. Running Swift Tests Locally & in Docker
 

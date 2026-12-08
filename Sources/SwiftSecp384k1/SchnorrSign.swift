@@ -35,6 +35,15 @@ enum SchnorrSigningPrefixCache {
     }
 }
 
+/// Bundled public session inputs and CT parity masks for `CTSigningCore.muSig2PartialSign*`.
+struct MuSig2PartialSignInputs<Profile: Secp384k1Profile>: Sendable {
+    let b: CTScalar<Profile>
+    let e: CTScalar<Profile>
+    let keyAggCoef: CTScalar<Profile>
+    let negateNonceMask: UInt64
+    let negateSecretMask: UInt64
+}
+
 /// Non-generic concrete CT signing kernels so WMO emits concrete zero-witness specializations
 /// for both ``RoasbeefSecp384k1`` and ``CallebtcSecp384k1``.
 enum CTSigningCore {
@@ -54,6 +63,103 @@ enum CTSigningCore {
         dPrime: CTScalar<CallebtcSecp384k1>
     ) -> CTScalar<CallebtcSecp384k1> {
         k.adding(challenge.multiplied(by: dPrime))
+    }
+
+    @inline(never)
+    static func muSig2PartialSignRoasbeef(
+        k1: CTScalar<RoasbeefSecp384k1>,
+        k2: CTScalar<RoasbeefSecp384k1>,
+        rawSecret: CTScalar<RoasbeefSecp384k1>,
+        inputs: MuSig2PartialSignInputs<RoasbeefSecp384k1>
+    ) -> CTScalar<RoasbeefSecp384k1> {
+        muSig2PartialSignConcrete(k1: k1, k2: k2, rawSecret: rawSecret, inputs: inputs)
+    }
+
+    @inline(never)
+    static func muSig2PartialSignCallebtc(
+        k1: CTScalar<CallebtcSecp384k1>,
+        k2: CTScalar<CallebtcSecp384k1>,
+        rawSecret: CTScalar<CallebtcSecp384k1>,
+        inputs: MuSig2PartialSignInputs<CallebtcSecp384k1>
+    ) -> CTScalar<CallebtcSecp384k1> {
+        muSig2PartialSignConcrete(k1: k1, k2: k2, rawSecret: rawSecret, inputs: inputs)
+    }
+
+    @inline(__always)
+    private static func muSig2PartialSignConcrete<ConcreteProfile: Secp384k1Profile>(
+        k1: CTScalar<ConcreteProfile>,
+        k2: CTScalar<ConcreteProfile>,
+        rawSecret: CTScalar<ConcreteProfile>,
+        inputs: MuSig2PartialSignInputs<ConcreteProfile>
+    ) -> CTScalar<ConcreteProfile> {
+        var k1Eff = k1.conditionalNegate(mask: inputs.negateNonceMask)
+        var k2Eff = k2.conditionalNegate(mask: inputs.negateNonceMask)
+        var dEff = rawSecret.conditionalNegate(mask: inputs.negateSecretMask)
+        let ea = inputs.e.multiplied(by: inputs.keyAggCoef)
+        var bk2 = inputs.b.multiplied(by: k2Eff)
+        var ead = ea.multiplied(by: dEff)
+        let result = k1Eff.adding(bk2).adding(ead)
+        CTZeroizer.zeroizePOD(&k1Eff)
+        CTZeroizer.zeroizePOD(&k2Eff)
+        CTZeroizer.zeroizePOD(&dEff)
+        CTZeroizer.zeroizePOD(&bk2)
+        CTZeroizer.zeroizePOD(&ead)
+        return result
+    }
+
+    @inline(never)
+    static func computeMuSig2PublicNoncePointsRoasbeef(
+        k1Limbs: UInt384Limbs,
+        k2Limbs: UInt384Limbs
+    ) throws -> (r1: AffinePoint<RoasbeefSecp384k1>, r2: AffinePoint<RoasbeefSecp384k1>) {
+        try computeMuSig2PublicNoncePointsConcrete(
+            k1Limbs: k1Limbs,
+            k2Limbs: k2Limbs,
+            as: RoasbeefSecp384k1.self
+        )
+    }
+
+    @inline(never)
+    static func computeMuSig2PublicNoncePointsCallebtc(
+        k1Limbs: UInt384Limbs,
+        k2Limbs: UInt384Limbs
+    ) throws -> (r1: AffinePoint<CallebtcSecp384k1>, r2: AffinePoint<CallebtcSecp384k1>) {
+        try computeMuSig2PublicNoncePointsConcrete(
+            k1Limbs: k1Limbs,
+            k2Limbs: k2Limbs,
+            as: CallebtcSecp384k1.self
+        )
+    }
+
+    @inline(__always)
+    private static func computeMuSig2PublicNoncePointsConcrete<ConcreteProfile: Secp384k1Profile>(
+        k1Limbs: UInt384Limbs,
+        k2Limbs: UInt384Limbs,
+        as _: ConcreteProfile.Type
+    ) throws -> (r1: AffinePoint<ConcreteProfile>, r2: AffinePoint<ConcreteProfile>) {
+        let r1 = try deriveGeneratorPointCT(secretLimbs: k1Limbs, as: ConcreteProfile.self)
+        let r2 = try deriveGeneratorPointCT(secretLimbs: k2Limbs, as: ConcreteProfile.self)
+        return (r1, r2)
+    }
+
+    @inline(__always)
+    private static func deriveGeneratorPointCT<ConcreteProfile: Secp384k1Profile>(
+        secretLimbs: UInt384Limbs,
+        as _: ConcreteProfile.Type
+    ) throws -> AffinePoint<ConcreteProfile> {
+        var scalar = CTScalar<ConcreteProfile>(canonical: secretLimbs)
+        var proj = CTProjectivePoint<ConcreteProfile>.scalarMultiplyGeneratorCT(scalar)
+        var (ax, ay, isInfMask) = proj.toAffineCT()
+        defer {
+            CTZeroizer.zeroize(&scalar)
+            CTZeroizer.zeroize(&proj)
+            CTZeroizer.zeroize(&ax)
+            CTZeroizer.zeroize(&ay)
+        }
+        guard isInfMask == 0 else {
+            throw SwiftSecp384k1Error.signingFailed
+        }
+        return try AffinePoint<ConcreteProfile>(x: ax.publicFieldElement, y: ay.publicFieldElement)
     }
 
     @inline(never)
@@ -95,14 +201,22 @@ enum CTSigningCore {
     @inline(never)
     static func derivePublicKeyAndEvenSecretRoasbeef(
         secretLimbs: UInt384Limbs
-    ) throws -> (evenYSecretLimbs: UInt384Limbs, publicKey: XOnlyPublicKey<RoasbeefSecp384k1>) {
+    ) throws -> (
+        evenYSecretLimbs: UInt384Limbs,
+        publicKey: XOnlyPublicKey<RoasbeefSecp384k1>,
+        compressedPublicKey: PublicKey<RoasbeefSecp384k1>
+    ) {
         try derivePublicKeyAndEvenSecretConcrete(secretLimbs: secretLimbs, as: RoasbeefSecp384k1.self)
     }
 
     @inline(never)
     static func derivePublicKeyAndEvenSecretCallebtc(
         secretLimbs: UInt384Limbs
-    ) throws -> (evenYSecretLimbs: UInt384Limbs, publicKey: XOnlyPublicKey<CallebtcSecp384k1>) {
+    ) throws -> (
+        evenYSecretLimbs: UInt384Limbs,
+        publicKey: XOnlyPublicKey<CallebtcSecp384k1>,
+        compressedPublicKey: PublicKey<CallebtcSecp384k1>
+    ) {
         try derivePublicKeyAndEvenSecretConcrete(secretLimbs: secretLimbs, as: CallebtcSecp384k1.self)
     }
 
@@ -110,7 +224,11 @@ enum CTSigningCore {
     private static func derivePublicKeyAndEvenSecretConcrete<ConcreteProfile: Secp384k1Profile>(
         secretLimbs: UInt384Limbs,
         as _: ConcreteProfile.Type
-    ) throws -> (evenYSecretLimbs: UInt384Limbs, publicKey: XOnlyPublicKey<ConcreteProfile>) {
+    ) throws -> (
+        evenYSecretLimbs: UInt384Limbs,
+        publicKey: XOnlyPublicKey<ConcreteProfile>,
+        compressedPublicKey: PublicKey<ConcreteProfile>
+    ) {
         var secret = CTScalar<ConcreteProfile>(canonical: secretLimbs)
         defer { CTZeroizer.zeroize(&secret) }
 
@@ -129,15 +247,20 @@ enum CTSigningCore {
         var evenYSecret = secret.conditionalNegate(mask: oddMask)
         let evenYLimbs = evenYSecret.limbs
         CTZeroizer.zeroize(&evenYSecret)
-        let evenY = ay.conditionalNegate(mask: oddMask)
+
+        let rawX = ax.publicFieldElement
+        let rawY = ay.publicFieldElement
+        let evenY = ay.conditionalNegate(mask: oddMask).publicFieldElement
 
         guard
-            let affine = try? AffinePoint<ConcreteProfile>(x: ax.publicFieldElement, y: evenY.publicFieldElement),
-            let concretePub = XOnlyPublicKey<ConcreteProfile>(validatedEvenYPoint: affine)
+            let rawAffine = try? AffinePoint<ConcreteProfile>(x: rawX, y: rawY),
+            let compressedPub = PublicKey<ConcreteProfile>(validatedPoint: rawAffine),
+            let evenAffine = try? AffinePoint<ConcreteProfile>(x: rawX, y: evenY),
+            let concretePub = XOnlyPublicKey<ConcreteProfile>(validatedEvenYPoint: evenAffine)
         else {
             throw SwiftSecp384k1Error.signingFailed
         }
-        return (evenYLimbs, concretePub)
+        return (evenYLimbs, concretePub, compressedPub)
     }
 
     @inline(never)
@@ -265,21 +388,9 @@ extension Schnorr {
         guard Profile.verifiedKind != nil else {
             throw SwiftSecp384k1Error.unsupportedProfile
         }
-        var rng = SystemRandomNumberGenerator()
         var aux = [UInt8](repeating: 0, count: CurveSpec.fieldByteCount)
         defer { CTZeroizer.zeroize(&aux) }
-        for wordIndex in 0..<6 {
-            let word = rng.next()
-            let base = wordIndex * 8
-            aux[base] = UInt8(truncatingIfNeeded: word >> 56)
-            aux[base + 1] = UInt8(truncatingIfNeeded: word >> 48)
-            aux[base + 2] = UInt8(truncatingIfNeeded: word >> 40)
-            aux[base + 3] = UInt8(truncatingIfNeeded: word >> 32)
-            aux[base + 4] = UInt8(truncatingIfNeeded: word >> 24)
-            aux[base + 5] = UInt8(truncatingIfNeeded: word >> 16)
-            aux[base + 6] = UInt8(truncatingIfNeeded: word >> 8)
-            aux[base + 7] = UInt8(truncatingIfNeeded: word)
-        }
+        CTRandom.fill48Bytes(&aux)
         return try sign(message, with: secretKey, auxiliaryRandomness: aux)
     }
 

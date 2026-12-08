@@ -341,6 +341,182 @@ private func auditProfile<Profile: Secp384k1Profile>(
             }
         ) && allPassed
 
+    // 6. Stage 6 ECDH.sharedSecret (CT variable-base [d]P + SHA-384): adversarial vs random secret keys.
+    let peerPub = try SecretKey<Profile>().compressedPublicKey
+    allPassed =
+        try runDudectCase(
+            label: "ECDH.sharedSecret (adversarial vs random sks)",
+            samplesPerClass: 1_000,
+            warmup: 80,
+            seed: seed ^ 0x6666,
+            runClass0: { i in
+                let ss = try ECDH<Profile>.sharedSecret(
+                    secretKey: adversarialSks[i & (poolSize - 1)],
+                    publicKey: peerPub
+                )
+                return ss.withUnsafeBytes { UInt64($0[0]) ^ UInt64($0[47]) }
+            },
+            runClass1: { i in
+                let ss = try ECDH<Profile>.sharedSecret(
+                    secretKey: randomSks[i & (poolSize - 1)],
+                    publicKey: peerPub
+                )
+                return ss.withUnsafeBytes { UInt64($0[0]) ^ UInt64($0[47]) }
+            }
+        ) && allPassed
+
+    // 7. Stage 6 CTSigningCore.muSig2PartialSign (CT scalar kernel, x10 batch):
+    //    adversarial (d, k1, k2) = 1/n-1 vs uniform random (d, k1, k2), identical public session inputs.
+    let anchorPub = try SecretKey<Profile>().compressedPublicKey
+    let sharedKeyAgg = try MuSig2<Profile>.KeyAggContext(publicKeys: [
+        peerPub,
+        anchorPub,
+        randomSks[0].compressedPublicKey,
+    ])
+    var warmRand = fixedAux
+    let (_, warmPN) = try MuSig2<Profile>.generateNonce(
+        sessionRandomness: &warmRand,
+        publicKey: randomSks[0].compressedPublicKey
+    )
+    let sharedAggN = try MuSig2<Profile>.aggregateNonces([warmPN])
+    let sharedSession = try MuSig2<Profile>.Session(
+        aggregatedNonce: sharedAggN,
+        message: fixedMsg,
+        keyAggContext: sharedKeyAgg
+    )
+    let sharedCoef = sharedKeyAgg.coefficientScalar(for: randomSks[0].compressedPublicKey)!
+    let negateNonceMask = CTMask.fromBit(sharedSession.finNonceHasOddY ? 1 : 0)
+    let negateSecretMask = CTMask.fromBit(
+        (sharedKeyAgg.aggregatedPoint.y.isOdd != sharedKeyAgg.parityAcc) ? 1 : 0
+    )
+    @inline(never)
+    func runMuSig2CoreBatch(_ pool: [CTScalar<Profile>], start: Int) -> UInt64 {
+        var acc: UInt64 = 0
+        for j in 0..<10 {
+            let k1 = pool[(start &+ j) & (poolSize - 1)].limbs
+            let k2 = pool[(start &+ j &+ 1) & (poolSize - 1)].limbs
+            let sk = pool[(start &+ j &+ 2) & (poolSize - 1)].limbs
+            switch kind {
+            case .roasbeef:
+                let inputs = MuSig2PartialSignInputs<RoasbeefSecp384k1>(
+                    b: CTScalar(canonical: sharedSession.nonceCoefB.limbs),
+                    e: CTScalar(canonical: sharedSession.challengeE.limbs),
+                    keyAggCoef: CTScalar(canonical: sharedCoef.limbs),
+                    negateNonceMask: negateNonceMask,
+                    negateSecretMask: negateSecretMask
+                )
+                acc &+=
+                    CTSigningCore.muSig2PartialSignRoasbeef(
+                        k1: CTScalar(canonical: k1),
+                        k2: CTScalar(canonical: k2),
+                        rawSecret: CTScalar(canonical: sk),
+                        inputs: inputs
+                    ).limbs.l0
+            case .callebtc:
+                let inputs = MuSig2PartialSignInputs<CallebtcSecp384k1>(
+                    b: CTScalar(canonical: sharedSession.nonceCoefB.limbs),
+                    e: CTScalar(canonical: sharedSession.challengeE.limbs),
+                    keyAggCoef: CTScalar(canonical: sharedCoef.limbs),
+                    negateNonceMask: negateNonceMask,
+                    negateSecretMask: negateSecretMask
+                )
+                acc &+=
+                    CTSigningCore.muSig2PartialSignCallebtc(
+                        k1: CTScalar(canonical: k1),
+                        k2: CTScalar(canonical: k2),
+                        rawSecret: CTScalar(canonical: sk),
+                        inputs: inputs
+                    ).limbs.l0
+            }
+        }
+        return acc
+    }
+    allPassed =
+        try runDudectCase(
+            label: "CTSigningCore.muSig2PartialSign (d,k1,k2=1/n-1 vs random, x10)",
+            samplesPerClass: 2_000,
+            warmup: 100,
+            seed: seed ^ 0x7777,
+            runClass0: { i in runMuSig2CoreBatch(fixedScalars, start: i) },
+            runClass1: { i in runMuSig2CoreBatch(randomScalars, start: i) }
+        ) && allPassed
+
+    // 8. Stage 6 MuSig2.partialSign full API (shared key/context/session): adversarial vs random nonces.
+    let musigSamples = 2_000
+    let musigWarmup = 100
+    let musigTotal = musigSamples + musigWarmup
+    var advNonces: [MuSig2<Profile>.SecretNonce] = []
+    var randNonces: [MuSig2<Profile>.SecretNonce] = []
+    advNonces.reserveCapacity(musigTotal)
+    randNonces.reserveCapacity(musigTotal)
+    for idx in 0..<musigTotal {
+        let kAdv1 = fixedScalars[idx & (poolSize - 1)].limbs
+        let kAdv2 = fixedScalars[(idx &+ 1) & (poolSize - 1)].limbs
+        advNonces.append(
+            MuSig2<Profile>.SecretNonce(
+                k1: kAdv1,
+                k2: kAdv2,
+                publicKey: randomSks[0].compressedPublicKey
+            )
+        )
+        let kRand1 = randomScalars[idx & (poolSize - 1)].limbs
+        let kRand2 = randomScalars[(idx &+ 1) & (poolSize - 1)].limbs
+        randNonces.append(
+            MuSig2<Profile>.SecretNonce(
+                k1: kRand1,
+                k2: kRand2,
+                publicKey: randomSks[0].compressedPublicKey
+            )
+        )
+    }
+    var advWarmIdx = 0
+    var randWarmIdx = 0
+    var advRunIdx = musigWarmup
+    var randRunIdx = musigWarmup
+    allPassed =
+        try runDudectCase(
+            label: "MuSig2.partialSign (shared key/session, adversarial vs random nonces)",
+            samplesPerClass: musigSamples,
+            warmup: musigWarmup,
+            seed: seed ^ 0x8888,
+            runClass0: { i in
+                let slot: Int
+                if advWarmIdx < musigWarmup {
+                    slot = advWarmIdx
+                    advWarmIdx += 1
+                } else {
+                    slot = advRunIdx
+                    advRunIdx += 1
+                }
+                _ = i
+                let psig = try MuSig2<Profile>.partialSign(
+                    secretNonce: &advNonces[slot],
+                    secretKey: randomSks[0],
+                    keyAggContext: sharedKeyAgg,
+                    session: sharedSession
+                )
+                return psig.scalar.limbs.l0
+            },
+            runClass1: { i in
+                let slot: Int
+                if randWarmIdx < musigWarmup {
+                    slot = randWarmIdx
+                    randWarmIdx += 1
+                } else {
+                    slot = randRunIdx
+                    randRunIdx += 1
+                }
+                _ = i
+                let psig = try MuSig2<Profile>.partialSign(
+                    secretNonce: &randNonces[slot],
+                    secretKey: randomSks[0],
+                    keyAggContext: sharedKeyAgg,
+                    session: sharedSession
+                )
+                return psig.scalar.limbs.l0
+            }
+        ) && allPassed
+
     return allPassed
 }
 
@@ -369,7 +545,7 @@ do {
     if !okR || !okC {
         fatalError("CT timing audit detected |t| >= 4.5")
     }
-    print("Stage 5 CT statistical timing audit PASSED across both profiles (all |t| < 4.5).")
+    print("Stage 5-6 CT statistical timing audit PASSED across both profiles (all |t| < 4.5).")
 } catch {
     fatalError("CT timing audit failed: \(error)")
 }

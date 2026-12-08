@@ -191,6 +191,78 @@ private func runProfileBenchmarks<Profile: Secp384k1Profile>(
         let sig = try? Schnorr<Profile>.sign(msgBytesList[idx], with: sks[idx])
         return sig != nil ? 1 : 0
     }
+
+    // Stage 6 compressed PublicKey, CT ECDH, and 384-bit MuSig2 benchmarks.
+    let compPkRawList = sks.map { $0.compressedPublicKey.rawRepresentation }
+    _ = measureMedian(label: "PublicKey.init (compressed 49B + sqrt)", warmup: 40, iterations: 400) { i in
+        let ok = (try? PublicKey<Profile>(rawRepresentation: compPkRawList[i & 3])) != nil
+        return ok ? 1 : 0
+    }
+    _ = measureMedian(label: "ECDH.sharedSecret (CT [d]P + SHA-384)", warmup: 10, iterations: 80) { i in
+        let idx = i & 3
+        let peer = sks[(idx + 1) & 3].compressedPublicKey
+        let sec = try? ECDH<Profile>.sharedSecret(secretKey: sks[idx], publicKey: peer)
+        return sec != nil ? 1 : 0
+    }
+    let keyAgg = try MuSig2<Profile>.KeyAggContext(publicKeys: [
+        sks[0].compressedPublicKey, sks[1].compressedPublicKey,
+    ])
+    let fixedRand48 = [UInt8](repeating: 0x42, count: CurveSpec.fieldByteCount)
+    _ = measureMedian(label: "MuSig2.generateNonce (CT 2x[k]G)", warmup: 10, iterations: 100) { i in
+        let idx = i & 1
+        var randCopy = fixedRand48
+        let pair = try? MuSig2<Profile>.generateNonce(
+            sessionRandomness: &randCopy,
+            secretKey: sks[idx],
+            publicKey: sks[idx].compressedPublicKey,
+            aggregatedPublicKey: keyAgg.aggregatedXOnlyPublicKey,
+            message: msgBytesList[0]
+        )
+        return pair != nil ? 1 : 0
+    }
+    var randBench0 = fixedRand48
+    let (snBench0Init, pnBench0) = try MuSig2<Profile>.generateNonce(
+        sessionRandomness: &randBench0,
+        secretKey: sks[0],
+        publicKey: sks[0].compressedPublicKey
+    )
+    var snBench0 = snBench0Init
+    var randBench1 = [UInt8](repeating: 0x43, count: CurveSpec.fieldByteCount)
+    let (_, pnBench1) = try MuSig2<Profile>.generateNonce(
+        sessionRandomness: &randBench1,
+        secretKey: sks[1],
+        publicKey: sks[1].compressedPublicKey
+    )
+    let aggNonceBench = try MuSig2<Profile>.aggregateNonces([pnBench0, pnBench1])
+    let sessionBench = try MuSig2<Profile>.Session(
+        aggregatedNonce: aggNonceBench,
+        message: msgBytesList[0],
+        keyAggContext: keyAgg
+    )
+    let psigBench0 = try MuSig2<Profile>.partialSign(
+        secretNonce: &snBench0,
+        secretKey: sks[0],
+        keyAggContext: keyAgg,
+        session: sessionBench
+    )
+    precondition(
+        MuSig2<Profile>.verifyPartialSignature(
+            psigBench0,
+            publicNonce: pnBench0,
+            publicKey: sks[0].compressedPublicKey,
+            keyAggContext: keyAgg,
+            session: sessionBench
+        )
+    )
+    _ = measureMedian(label: "MuSig2.verifyPartialSignature (GLV-Strauss)", warmup: 20, iterations: 200) { _ in
+        MuSig2<Profile>.verifyPartialSignature(
+            psigBench0,
+            publicNonce: pnBench0,
+            publicKey: sks[0].compressedPublicKey,
+            keyAggContext: keyAgg,
+            session: sessionBench
+        ) ? 1 : 0
+    }
 }
 
 // All 12 unique-key valid vectors from Tests/SwiftSecp384k1Tests/Vectors/stage3-{roasbeef,callebtc}.json

@@ -149,6 +149,40 @@ enum CTZeroizer {
             zeroize(raw)
         }
     }
+
+    /// Branch-free zeroization of a non-empty trivial POD value for use inside `0/0`-branch CT kernels.
+    @inline(__always)
+    static func zeroizePOD<T>(_ value: inout T) {
+        assert(_isPOD(T.self) && MemoryLayout<T>.stride > 0)
+        withUnsafeMutablePointer(to: &value) { ptr in
+            zeroize(UnsafeMutableRawPointer(ptr), count: MemoryLayout<T>.stride)
+        }
+    }
+}
+
+/// Shared 48-byte CSPRNG buffer filler using the Swift standard library's `SystemRandomNumberGenerator`.
+enum CTRandom {
+    static func fill48Bytes(_ buffer: inout [UInt8]) {
+        precondition(buffer.count == CurveSpec.fieldByteCount)
+        var rng = SystemRandomNumberGenerator()
+        fill48Bytes(&buffer, using: &rng)
+    }
+
+    static func fill48Bytes(_ buffer: inout [UInt8], using rng: inout SystemRandomNumberGenerator) {
+        precondition(buffer.count == CurveSpec.fieldByteCount)
+        for wordIndex in 0..<6 {
+            let word = rng.next()
+            let base = wordIndex * 8
+            buffer[base] = UInt8(truncatingIfNeeded: word >> 56)
+            buffer[base + 1] = UInt8(truncatingIfNeeded: word >> 48)
+            buffer[base + 2] = UInt8(truncatingIfNeeded: word >> 40)
+            buffer[base + 3] = UInt8(truncatingIfNeeded: word >> 32)
+            buffer[base + 4] = UInt8(truncatingIfNeeded: word >> 24)
+            buffer[base + 5] = UInt8(truncatingIfNeeded: word >> 16)
+            buffer[base + 6] = UInt8(truncatingIfNeeded: word >> 8)
+            buffer[base + 7] = UInt8(truncatingIfNeeded: word)
+        }
+    }
 }
 
 /// Dedicated constant-time canonical prime-field element modulo `p = 2^384 - c` (Stage 5).

@@ -62,7 +62,7 @@ public func fuzzOneInput(_ start: UnsafePointer<UInt8>, _ count: Int) -> CInt {
             precondition(payload.count == CurveSpec.signatureByteCount)
             precondition(sig.rawRepresentation == payload)
         }
-    case 8, 9, 10:
+    case 8:
         // End-to-end Roasbeef Schnorr verification: pubkey(48) || signature(96) || arbitrary message.
         let pkEnd = min(payload.count, CurveSpec.publicKeyByteCount)
         let sigEnd = min(payload.count, pkEnd + CurveSpec.signatureByteCount)
@@ -106,9 +106,21 @@ public func fuzzOneInput(_ start: UnsafePointer<UInt8>, _ count: Int) -> CInt {
         } else {
             precondition(!okOneShot)
         }
+    case 9:
+        // Stage 6 Roasbeef PublicKey (49B compressed / 97B uncompressed) + MuSig2 wire parsing.
+        fuzzStage6WireParsing(payload: payload, as: RoasbeefSecp384k1.self)
+    case 10:
+        // Stage 6 Callebtc PublicKey (49B compressed / 97B uncompressed) + MuSig2 wire parsing.
+        fuzzStage6WireParsing(payload: payload, as: CallebtcSecp384k1.self)
     case 11:
         // Stage 5 Roasbeef CT SecretKey parsing + deterministic/aux Schnorr.sign round-trip.
         fuzzSignRoundTrip(payload: payload, as: RoasbeefSecp384k1.self)
+    case 13:
+        // Stage 6 Roasbeef CT ECDH + MuSig2 end-to-end round-trip.
+        fuzzStage6Protocols(payload: payload, as: RoasbeefSecp384k1.self)
+    case 14:
+        // Stage 6 Callebtc CT ECDH + MuSig2 end-to-end round-trip.
+        fuzzStage6Protocols(payload: payload, as: CallebtcSecp384k1.self)
     case 15:
         // Stage 5 Callebtc CT SecretKey parsing + deterministic/aux Schnorr.sign round-trip.
         fuzzSignRoundTrip(payload: payload, as: CallebtcSecp384k1.self)
@@ -197,5 +209,143 @@ private func fuzzSignRoundTrip<Profile: Secp384k1Profile>(
         // Negligible probability (k == 0), permitted only as explicit signingFailed.
     } catch {
         preconditionFailure("Unexpected error in Stage 5 fuzzSignRoundTrip: \(error)")
+    }
+}
+
+private func fuzzStage6WireParsing<Profile: Secp384k1Profile>(
+    payload: [UInt8],
+    as _: Profile.Type
+) {
+    if let pkComp = try? PublicKey<Profile>(rawRepresentation: payload) {
+        precondition(payload.count == CurveSpec.compressedPublicKeyByteCount)
+        precondition(pkComp.rawRepresentation == payload)
+        let uncomp = pkComp.uncompressedRepresentation
+        precondition(uncomp.count == CurveSpec.uncompressedPublicKeyByteCount)
+        let reparsed = try? PublicKey<Profile>(uncompressedRepresentation: uncomp)
+        precondition(reparsed == pkComp)
+    }
+    if let pkUncomp = try? PublicKey<Profile>(uncompressedRepresentation: payload) {
+        precondition(payload.count == CurveSpec.uncompressedPublicKeyByteCount)
+        precondition(pkUncomp.uncompressedRepresentation == payload)
+        let reparsed = try? PublicKey<Profile>(rawRepresentation: pkUncomp.rawRepresentation)
+        precondition(reparsed == pkUncomp)
+    }
+    if let pn = try? MuSig2<Profile>.PublicNonce(rawRepresentation: payload) {
+        precondition(payload.count == CurveSpec.muSig2PublicNonceByteCount)
+        precondition(pn.rawRepresentation == payload)
+    }
+    if let agg = try? MuSig2<Profile>.AggregatedNonce(rawRepresentation: payload) {
+        precondition(payload.count == CurveSpec.muSig2PublicNonceByteCount)
+        precondition(agg.rawRepresentation == payload)
+    }
+    if let ps = try? MuSig2<Profile>.PartialSignature(rawRepresentation: payload) {
+        precondition(payload.count == CurveSpec.muSig2PartialSignatureByteCount)
+        precondition(ps.rawRepresentation == payload)
+    }
+}
+
+private func fuzzStage6Protocols<Profile: Secp384k1Profile>(
+    payload: [UInt8],
+    as _: Profile.Type
+) {
+    let s1End = min(payload.count, CurveSpec.scalarByteCount)
+    let s2End = min(payload.count, s1End + CurveSpec.scalarByteCount)
+    let rEnd = min(payload.count, s2End + CurveSpec.fieldByteCount)
+    let msg = Array(payload[rEnd..<payload.count])
+    guard
+        let sk1 = try? SecretKey<Profile>(rawRepresentation: payload[0..<s1End]),
+        let sk2 = try? SecretKey<Profile>(rawRepresentation: payload[s1End..<s2End])
+    else {
+        return
+    }
+    guard
+        let ss12 = try? ECDH<Profile>.sharedSecret(secretKey: sk1, publicKey: sk2.compressedPublicKey),
+        let ss21 = try? ECDH<Profile>.sharedSecret(secretKey: sk2, publicKey: sk1.compressedPublicKey)
+    else {
+        preconditionFailure("ECDH failed on valid SecretKeys")
+    }
+    precondition(ss12 == ss21, "ECDH symmetry violated")
+
+    guard
+        let keyAgg = try? MuSig2<Profile>.KeyAggContext(publicKeys: [
+            sk1.compressedPublicKey, sk2.compressedPublicKey,
+        ])
+    else {
+        return
+    }
+    var rand1 = Array(payload[s2End..<rEnd])
+    guard
+        let (sn1Init, pn1) = try? MuSig2<Profile>.generateNonce(
+            sessionRandomness: &rand1,
+            secretKey: sk1,
+            publicKey: sk1.compressedPublicKey
+        )
+    else {
+        return
+    }
+    precondition(rand1.allSatisfy { $0 == 0 }, "generateNonce failed to wipe sessionRandomness in place")
+    var sn1 = sn1Init
+    var rand2 = Array(payload[s2End..<rEnd])
+    rand2[0] ^= 0x55
+    guard
+        let (sn2Init, pn2) = try? MuSig2<Profile>.generateNonce(
+            sessionRandomness: &rand2,
+            secretKey: sk2,
+            publicKey: sk2.compressedPublicKey
+        ),
+        let agg = try? MuSig2<Profile>.aggregateNonces([pn1, pn2]),
+        let session = try? MuSig2<Profile>.Session(aggregatedNonce: agg, message: msg, keyAggContext: keyAgg)
+    else {
+        return
+    }
+    precondition(rand2.allSatisfy { $0 == 0 }, "generateNonce failed to wipe rand2 in place")
+    var sn2 = sn2Init
+    do {
+        let ps1 = try MuSig2<Profile>.partialSign(
+            secretNonce: &sn1,
+            secretKey: sk1,
+            keyAggContext: keyAgg,
+            session: session
+        )
+        precondition(sn1.isConsumed, "SecretNonce must be marked consumed after partialSign")
+        do {
+            _ = try MuSig2<Profile>.partialSign(
+                secretNonce: &sn1,
+                secretKey: sk1,
+                keyAggContext: keyAgg,
+                session: session
+            )
+            preconditionFailure("Consumed SecretNonce accepted a second partialSign")
+        } catch SwiftSecp384k1Error.nonceAlreadyUsed {
+            // Expected single-use consumption guard.
+        }
+        let ps2 = try MuSig2<Profile>.partialSign(
+            secretNonce: &sn2,
+            secretKey: sk2,
+            keyAggContext: keyAgg,
+            session: session
+        )
+        let finalSig = try MuSig2<Profile>.aggregatePartialSignatures([ps1, ps2], session: session)
+        precondition(
+            MuSig2<Profile>.verifyPartialSignature(
+                ps1,
+                publicNonce: pn1,
+                publicKey: sk1.compressedPublicKey,
+                keyAggContext: keyAgg,
+                session: session
+            )
+        )
+        precondition(
+            MuSig2<Profile>.verifyPartialSignature(
+                ps2,
+                publicNonce: pn2,
+                publicKey: sk2.compressedPublicKey,
+                keyAggContext: keyAgg,
+                session: session
+            )
+        )
+        precondition(Schnorr<Profile>.verify(finalSig, for: msg, publicKey: keyAgg.aggregatedXOnlyPublicKey))
+    } catch {
+        preconditionFailure("Unexpected failure in Stage 6 fuzzStage6Protocols: \(error)")
     }
 }

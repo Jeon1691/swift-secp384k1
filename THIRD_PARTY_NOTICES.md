@@ -23,9 +23,17 @@ No upstream source files from external repositories are vendored into
 
 ## Algorithmic Provenance & Design References
 
-Stage 1–5 algorithms in `Sources/SwiftSecp384k1/` are original clean-room Swift
+Stage 1–6 algorithms in `Sources/SwiftSecp384k1/` are original clean-room Swift
 implementations informed by the following published cryptographic literature
 and open specifications (no third-party source code was copied):
+
+- **SEC 1: Elliptic Curve Cryptography (v2.0)** (Certicom / SECG): compressed
+  (`0x02`/`0x03 || x`) and uncompressed (`0x04 || x || y`) elliptic-curve point
+  encoding (`PublicKey.swift`) and ECDH key agreement (`ECDH.swift`).
+- **BIP-327 (MuSig2)** (Nick, Ruffing, Seurin, 2022) adapted to 384-bit SHA-384
+  domain tags matching MIT `callebtc/secp384k1@5ec1579`: two-round key
+  aggregation, plain/x-only tweaking, single-use nonce generation, extended
+  infinity nonce encoding, and partial signing/verification (`MuSig2.swift`).
 
 - **FIPS 180-4** (NIST, 2015): Secure Hash Standard — SHA-384 specification (`SHA384.swift`).
 - **Explicit-Formulas Database (EFD)** (Bernstein & Lange): short Weierstrass

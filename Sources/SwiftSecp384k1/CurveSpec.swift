@@ -170,7 +170,7 @@ struct UInt384Limbs: Equatable, Hashable, Sendable {
         self.l0 = Self.loadBigEndianUInt64(raw, offset: 40)
     }
 
-    private init(unchecked48BigEndianBuffer buffer: UnsafeBufferPointer<UInt8>) {
+    init(unchecked48BigEndianBuffer buffer: UnsafeBufferPointer<UInt8>) {
         precondition(buffer.count == CurveSpec.fieldByteCount)
         self.l5 = Self.loadBigEndianUInt64(buffer, offset: 0)
         self.l4 = Self.loadBigEndianUInt64(buffer, offset: 8)
@@ -299,6 +299,21 @@ public enum CurveSpec: Sendable {
 
     /// Byte length of an x-only public key.
     public static let publicKeyByteCount = 48
+
+    /// Byte length of a SEC 1 compressed public key (`0x02`/`0x03 || x48`).
+    public static let compressedPublicKeyByteCount = 49
+
+    /// Byte length of a SEC 1 uncompressed public key (`0x04 || x48 || y48`).
+    public static let uncompressedPublicKeyByteCount = 97
+
+    /// Byte length of an ECDH SHA-384 shared secret.
+    public static let sharedSecretByteCount = 48
+
+    /// Byte length of a 384-bit MuSig2 public or aggregated nonce (`R1 || R2`, two 49-byte encodings).
+    public static let muSig2PublicNonceByteCount = 98
+
+    /// Byte length of a 384-bit MuSig2 partial signature scalar.
+    public static let muSig2PartialSignatureByteCount = 48
 
     /// Byte length of an experimental Schnorr signature (`R.x || s`).
     public static let signatureByteCount = 96

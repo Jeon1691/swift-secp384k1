@@ -94,8 +94,90 @@ struct SwiftSecp384k1Consumer {
         let randomSig = try Schnorr<RoasbeefSecp384k1>.sign(msgABC, with: randomSk)
         precondition(Schnorr<RoasbeefSecp384k1>.verify(randomSig, for: msgABC, publicKey: randomSk.publicKey))
 
+        // End-to-end Stage 6 PublicKey (compressed/uncompressed), CT ECDH, and 384-bit MuSig2 check.
+        let peerSkC = try SecretKey<CallebtcSecp384k1>()
+        let parsedPeerComp = try PublicKey<CallebtcSecp384k1>(
+            rawRepresentation: peerSkC.compressedPublicKey.rawRepresentation
+        )
+        let parsedPeerUncomp = try PublicKey<CallebtcSecp384k1>(
+            uncompressedRepresentation: peerSkC.compressedPublicKey.uncompressedRepresentation
+        )
+        precondition(parsedPeerComp == parsedPeerUncomp)
+        let sharedAB = try ECDH<CallebtcSecp384k1>.sharedSecret(
+            secretKey: callebtcSk,
+            publicKey: peerSkC.compressedPublicKey
+        )
+        let sharedBA = try ECDH<CallebtcSecp384k1>.sharedSecret(
+            secretKey: peerSkC,
+            publicKey: callebtcSk.compressedPublicKey
+        )
+        precondition(sharedAB == sharedBA)
+
+        let keyAgg = try MuSig2<CallebtcSecp384k1>.KeyAggContext(publicKeys: [
+            callebtcSk.compressedPublicKey, peerSkC.compressedPublicKey,
+        ]).applyingXOnlyTweak([UInt8](repeating: 0x07, count: CurveSpec.scalarByteCount))
+        let (sn0Init, pn0) = try MuSig2<CallebtcSecp384k1>.generateNonce(
+            secretKey: callebtcSk,
+            publicKey: callebtcSk.compressedPublicKey,
+            aggregatedPublicKey: keyAgg.aggregatedXOnlyPublicKey,
+            message: msgABC
+        )
+        var sn0 = sn0Init
+        let (sn1Init, pn1) = try MuSig2<CallebtcSecp384k1>.generateNonce(
+            secretKey: peerSkC,
+            publicKey: peerSkC.compressedPublicKey,
+            aggregatedPublicKey: keyAgg.aggregatedXOnlyPublicKey,
+            message: msgABC
+        )
+        var sn1 = sn1Init
+        let aggNonce = try MuSig2<CallebtcSecp384k1>.aggregateNonces([pn0, pn1])
+        let session = try MuSig2<CallebtcSecp384k1>.Session(
+            aggregatedNonce: aggNonce,
+            message: msgABC,
+            keyAggContext: keyAgg
+        )
+        let ps0 = try MuSig2<CallebtcSecp384k1>.partialSign(
+            secretNonce: &sn0,
+            secretKey: callebtcSk,
+            keyAggContext: keyAgg,
+            session: session
+        )
+        let ps1 = try MuSig2<CallebtcSecp384k1>.partialSign(
+            secretNonce: &sn1,
+            secretKey: peerSkC,
+            keyAggContext: keyAgg,
+            session: session
+        )
+        precondition(
+            MuSig2<CallebtcSecp384k1>.verifyPartialSignature(
+                ps0,
+                publicNonce: pn0,
+                publicKey: callebtcSk.compressedPublicKey,
+                keyAggContext: keyAgg,
+                session: session
+            )
+        )
+        precondition(
+            MuSig2<CallebtcSecp384k1>.verifyPartialSignature(
+                ps1,
+                publicNonce: pn1,
+                publicKey: peerSkC.compressedPublicKey,
+                keyAggContext: keyAgg,
+                session: session
+            )
+        )
+        let musigFinal = try MuSig2<CallebtcSecp384k1>.aggregatePartialSignatures([ps0, ps1], session: session)
+        precondition(
+            Schnorr<CallebtcSecp384k1>.verify(
+                musigFinal,
+                for: msgABC,
+                publicKey: keyAgg.aggregatedXOnlyPublicKey
+            )
+        )
+
         print(
-            "SwiftSecp384k1Consumer: verified compile-time profiles, XOnlyPublicKey, Schnorr verify/batch, and CT sign "
+            "SwiftSecp384k1Consumer: verified compile-time profiles, PublicKey, Schnorr verify/batch/CT sign, "
+                + "CT ECDH, and 384-bit MuSig2 "
                 + "(\(RoasbeefSecp384k1.curveIdentifier), \(CallebtcSecp384k1.curveIdentifier))."
         )
     }

@@ -1,10 +1,20 @@
 # SwiftSecp384k1
 
+[![CI](https://github.com/Jeon1691/swift-secp384k1/actions/workflows/ci.yml/badge.svg)](https://github.com/Jeon1691/swift-secp384k1/actions/workflows/ci.yml)
+[![Security](https://github.com/Jeon1691/swift-secp384k1/actions/workflows/security.yml/badge.svg)](https://github.com/Jeon1691/swift-secp384k1/actions/workflows/security.yml)
+[![Docs](https://github.com/Jeon1691/swift-secp384k1/actions/workflows/docs.yml/badge.svg)](https://jeon1691.github.io/swift-secp384k1/documentation/swiftsecp384k1/)
+[![CodeQL](https://github.com/Jeon1691/swift-secp384k1/actions/workflows/codeql.yml/badge.svg)](https://github.com/Jeon1691/swift-secp384k1/actions/workflows/codeql.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Jeon1691/swift-secp384k1/badge)](https://scorecard.dev/viewer/?uri=github.com/Jeon1691/swift-secp384k1)
+[![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=Jeon1691_swift-secp384k1&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=Jeon1691_swift-secp384k1)
+![Swift 5.9+](https://img.shields.io/badge/Swift-5.9%2B-orange.svg)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 Experimental, **zero-dependency, Swift-standard-library-only** SwiftPM library
 implementing custom 384-bit Koblitz-style (`j = 0`) elliptic curve arithmetic,
-x-only Schnorr signature verification, randomized batch verification, and an
-isolated Stage 5 constant-time signing layer with **compile-time profile
-isolation** across both public `secp384k1` definitions.
+x-only Schnorr signature verification, randomized batch verification, an
+isolated constant-time (CT) signing layer, CT ECDH, and 384-bit MuSig2
+(BIP-327-384) with **compile-time profile isolation** across both public
+`secp384k1` definitions.
 
 > **Warning — Experimental, Non-Standard, and Ecosystem Divergence**
 > - Neither `Roasbeef/secp384k1` (`b = 7`, `p = 2^384 − 225,114,369`) nor
@@ -14,18 +24,23 @@ isolation** across both public `secp384k1` definitions.
 >   e.g. `x = 4` lifts on both curves).
 > - Like every elliptic curve, `secp384k1` is **not post-quantum** (vulnerable
 >   to Shor's algorithm).
-> - `v0.1.0` shipped verification-only; `v0.2.0` adds an **experimental** Stage 5
+> - `v0.1.0` shipped verification-only; `v0.2.0` added the experimental Stage 5
 >   constant-time signing layer (`SecretKey<Profile>`, `Schnorr<Profile>.sign`,
->   audited via Release WMO disassembly and `dudect` Welch's `t`-test; see
->   [ADR-002](docs/adr/ADR-002-constant-time-signing-layer.md) and
->   [Security Model](docs/security.md)). ECDSA, ECDH, and wallet/asset
->   integration remain out of scope; do **not** secure real funds without
->   independent binary/hardware auditing.
+>   [ADR-002](docs/adr/ADR-002-constant-time-signing-layer.md)); `v0.3.0` adds
+>   Stage 6 full SEC 1 `PublicKey<Profile>` (49B compressed / 97B uncompressed),
+>   constant-time `ECDH<Profile>` / `SharedSecret<Profile>`, 384-bit
+>   `MuSig2<Profile>` (BIP-327-384), multi-architecture (`Darwin/arm64` +
+>   `Linux/x86_64`) CT disassembly CI auditing, and zero-dependency DocC
+>   documentation ([ADR-003](docs/adr/ADR-003-ecdh-and-musig2.md),
+>   [Security Model](docs/security.md)). ECDSA, key recovery, ElligatorSwift,
+>   Silent Payments, and wallet/asset integration remain out of scope; do **not**
+>   secure real funds without independent binary/hardware auditing.
 
 ## Compile-Time Curve Profiles (`Secp384k1Profile`)
 
 There is **no ambient default profile**. Callers select a concrete profile type
-at compile time so keys and signatures cannot be mixed across curves:
+at compile time so keys, nonces, shared secrets, and signatures cannot be mixed
+across curves:
 
 | Profile Type | Reference | License | Equation & Prime | Generator `G` | Challenge Tag |
 | --- | --- | --- | --- | --- | --- |
@@ -54,10 +69,10 @@ for details.
 
 | Platform | Configuration | Status |
 | --- | --- | --- |
-| macOS (arm64, Swift 6.4) | SwiftPM Debug & Release, Swift 6 mode, zero-Foundation (`SwiftSecp384k1.o` + `--build-system native` / direct `swiftc`), Stage 5 CT disassembly & `dudect` | Verified locally & in GitHub Actions (Stages 0–5, 41/41 tests, 97.63% coverage) |
-| iOS Simulator (iOS 16+ target, `iphonesimulator27.2`) | `xcodebuild test` (`iPhone 17`, strict concurrency, `-warnings-as-errors`) | Verified locally & in GitHub Actions (Stages 0–5, 41/41 tests) |
-| Linux (`swift:5.9-jammy`, Swift 5.9) | SwiftPM Debug & Release, zero-Foundation `ldd` linkage | Verified locally in Docker & in GitHub Actions (Stages 0–5, 41/41 tests) |
-| Linux (`swift:6.0-noble`, Swift 6.0) | SwiftPM Debug & Release, Swift 6 mode, ELF hardening, repeatable build, `libFuzzer+ASan` | Verified locally in Docker & in GitHub Actions (Stages 0–5, 41/41 tests) |
+| macOS (arm64, Swift 6.4) | SwiftPM Debug & Release, Swift 6 mode, zero-Foundation (`SwiftSecp384k1.o` + `--build-system native` / direct `swiftc`), Stage 5–6 CT disassembly & `dudect` (16/16), DocC `xcodebuild docbuild` | Verified locally & in GitHub Actions (Stages 0–6, 50/50 tests, 97.59% coverage) |
+| iOS Simulator (iOS 16+ target, `iphonesimulator27.2`) | `xcodebuild test` (`iPhone 17`, strict concurrency, `-warnings-as-errors`) | Verified locally & in GitHub Actions (Stages 0–6, 50/50 tests) |
+| Linux (`swift:5.9-jammy`, Swift 5.9) | SwiftPM Debug & Release, zero-Foundation `ldd` linkage | Verified locally in Docker & in GitHub Actions (Stages 0–6, 50/50 tests) |
+| Linux (`swift:6.0-noble`, Swift 6.0) | SwiftPM Debug & Release, Swift 6 mode, ELF hardening, repeatable build, Linux `x86_64` CT disassembly gate, `libFuzzer+ASan` | Verified locally in Docker & in GitHub Actions (Stages 0–6, 50/50 tests) |
 
 ## Quick Verification
 
@@ -79,10 +94,12 @@ swift test -Xswiftc -strict-concurrency=complete -Xswiftc -warnings-as-errors
 
 ## Documentation
 
+- [API Reference (DocC on GitHub Pages)](https://jeon1691.github.io/swift-secp384k1/documentation/swiftsecp384k1/)
 - [ADR-001: Dual-Profile Curve & Schnorr Spec](docs/adr/ADR-001-curve-and-encoding-spec.md)
 - [ADR-002: Stage 5 Dedicated Constant-Time Signing Layer](docs/adr/ADR-002-constant-time-signing-layer.md)
+- [ADR-003: Stage 6 Compressed Public Keys, CT ECDH & 384-Bit MuSig2](docs/adr/ADR-003-ecdh-and-musig2.md)
 - [Architecture](docs/architecture.md)
-- [Benchmarks (Stages 4 & 5 + `dudect` Audit)](docs/benchmarks.md)
+- [Benchmarks (Stages 4, 5 & 6 + `dudect` Audit)](docs/benchmarks.md)
 - [Testing & Cross-Verification](docs/testing.md)
 - [Builds & Repeatability](docs/builds.md)
 - [Compiler Warning Policy](docs/compiler-warnings.md)

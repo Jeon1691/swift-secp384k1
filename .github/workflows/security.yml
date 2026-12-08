@@ -98,3 +98,28 @@ jobs:
           "$READELF" -lW "$BIN" | awk '$1 == "GNU_RELRO" { found=1 } END { exit !found }'
           "$READELF" -lW "$BIN" | awk '$1 == "GNU_STACK" { print $7 }' | grep -qx "RW"
           echo "Verified Linux ELF hardening: ET_DYN (PIE), GNU_RELRO, non-executable GNU_STACK (RW)."
+      - name: Emit Linux x86_64 Release WMO disassembly for CT audit
+        run: ./scripts/check-ct-disassembly.sh --emit-disasm ct-disasm-linux
+      - name: Upload Linux CT disassembly bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ct-disasm-linux
+          path: ct-disasm-linux
+          retention-days: 1
+
+  audit-ct-disassembly-linux:
+    name: Audit Linux x86_64 Release CT Disassembly
+    needs: [repeatable-and-hardening]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download Linux CT disassembly bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ct-disasm-linux
+          path: ct-disasm-linux
+      - name: Audit Linux x86_64 Release WMO CT disassembly
+        run: ./scripts/check-ct-disassembly.sh --audit-disasm ct-disasm-linux

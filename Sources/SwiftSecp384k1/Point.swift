@@ -53,19 +53,63 @@ struct AffinePoint<Profile: Secp384k1Profile>: Equatable, Hashable, Sendable {
         self.y = y
     }
 
+    /// Lifts a canonical x-coordinate to the unique on-curve point `(x, y)` matching `hasOddY`,
+    /// or returns `nil` if `x^3 + b` is a quadratic non-residue modulo `p`.
+    static func liftX(_ x: FieldElement<Profile>, hasOddY: Bool) -> Self? {
+        let rhs = x.squared().multiplied(by: x).adding(.curveB)
+        guard let root = rhs.squareRoot() else {
+            return nil
+        }
+        let chosenY = (root.isOdd == hasOddY) ? root : root.negated()
+        assert(chosenY.isOdd == hasOddY)
+        return Self(uncheckedOnCurveX: x, y: chosenY)
+    }
+
     /// Lifts a canonical x-coordinate to the unique on-curve point `(x, y)` with **even** `y`,
     /// or returns `nil` if `x^3 + b` is a quadratic non-residue modulo `p`.
     ///
     /// - Important: On `RoasbeefSecp384k1`, `liftX(Gx)` returns `-G` because `RoasbeefSecp384k1`'s
     ///   pinned `Gy` is odd. On `CallebtcSecp384k1`, `liftX(Gx)` returns `G`.
     static func liftX(_ x: FieldElement<Profile>) -> Self? {
-        let rhs = x.squared().multiplied(by: x).adding(.curveB)
-        guard let root = rhs.squareRoot() else {
-            return nil
+        liftX(x, hasOddY: false)
+    }
+
+    /// Dispatches `liftX` to compile-time specialized concrete profile code inside `SwiftSecp384k1`
+    /// so external SwiftPM modules avoid unspecialized generic witness-table dispatch, using checked
+    /// type casts so a profile-dispatch mismatch can never silently re-tag coordinates in Release.
+    static func liftXSpecialized(
+        _ xLimbs: UInt384Limbs,
+        hasOddY: Bool,
+        kind: CurveProfileKind
+    ) -> Self? {
+        switch kind {
+        case .roasbeef:
+            guard
+                let lifted = AffinePoint<RoasbeefSecp384k1>.liftX(
+                    FieldElement(canonical: xLimbs),
+                    hasOddY: hasOddY
+                )
+            else {
+                return nil
+            }
+            guard let typed = lifted as? Self else {
+                preconditionFailure("Profile specialization mismatch for RoasbeefSecp384k1")
+            }
+            return typed
+        case .callebtc:
+            guard
+                let lifted = AffinePoint<CallebtcSecp384k1>.liftX(
+                    FieldElement(canonical: xLimbs),
+                    hasOddY: hasOddY
+                )
+            else {
+                return nil
+            }
+            guard let typed = lifted as? Self else {
+                preconditionFailure("Profile specialization mismatch for CallebtcSecp384k1")
+            }
+            return typed
         }
-        let evenY = root.isOdd ? root.negated() : root
-        assert(!evenY.isOdd)
-        return Self(uncheckedOnCurveX: x, y: evenY)
     }
 
     /// Returns `true` iff the canonical `y`-coordinate is even (`(y & 1) == 0`).

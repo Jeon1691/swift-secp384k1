@@ -198,3 +198,32 @@ interleaved samples, threshold `|t_p95|, |t_p99| < 4.5`):
 | `CallebtcSecp384k1` | `Schnorr.signRawCT` (fixed `sk=1` vs random `sk`) | `2 × 2,000` | `94.52 µs` / `94.46 µs` | `+1.33` | `+1.42` | `+0.76` | **PASS** |
 | `CallebtcSecp384k1` | `SecretKey.init` (`d=1..128, n-256..n-129` vs random) | `2 × 1,500` | `91.88 µs` / `91.86 µs` | `+0.91` | `+0.18` | `+0.22` | **PASS** |
 | `CallebtcSecp384k1` | `Schnorr.sign` full (adversarial vs random `sk`, varying `aux`) | `2 × 1,500` | `160.39 µs` / `160.46 µs` | `+0.29` | `+0.64` | `-0.57` | **PASS** |
+
+## 5. Stage 6 Protocols (`PublicKey`, CT `ECDH`, 384-Bit `MuSig2`)
+
+### 5.1 Stage 6 Public API Release Benchmarks (SwiftPM `-c release`, 5 rounds)
+
+| Profile | Operation | Release Median (min–max) | Throughput |
+| --- | --- | --- | --- |
+| `RoasbeefSecp384k1` | `PublicKey.init` (compressed 49B + sqrt) | **`6.0 µs`** (`6.0–6.1 µs`) | `165,686 ops/s` |
+| `RoasbeefSecp384k1` | `ECDH.sharedSecret` (CT `[d]P` + SHA-384) | **`196.4 µs`** (`194.8–198.7 µs`) | `5,093 ops/s` |
+| `RoasbeefSecp384k1` | `MuSig2.generateNonce` (CT `2×[k]G`) | **`191.2 µs`** (`188.6–191.7 µs`) | `5,230 ops/s` |
+| `RoasbeefSecp384k1` | `MuSig2.verifyPartialSignature` (GLV-Strauss) | **`177.4 µs`** (`175.7–183.9 µs`) | `5,637 ops/s` |
+| `CallebtcSecp384k1` | `PublicKey.init` (compressed 49B + sqrt) | **`6.1 µs`** (`6.1–6.4 µs`) | `162,712 ops/s` |
+| `CallebtcSecp384k1` | `ECDH.sharedSecret` (CT `[d]P` + SHA-384) | **`197.3 µs`** (`194.6–199.5 µs`) | `5,069 ops/s` |
+| `CallebtcSecp384k1` | `MuSig2.generateNonce` (CT `2×[k]G`) | **`188.0 µs`** (`187.9–188.3 µs`) | `5,318 ops/s` |
+| `CallebtcSecp384k1` | `MuSig2.verifyPartialSignature` (GLV-Strauss) | **`181.7 µs`** (`180.6–183.0 µs`) | `5,504 ops/s` |
+
+### 5.2 Stage 6 Release `dudect` Welch's Two-Sample `t`-Test (`Benchmarks/CTTimingAudit`)
+
+Measured alongside all 10 Stage 5 checks (`16/16` pass, `54,000` total
+interleaved samples across both profiles, threshold `|t_p95|, |t_p99| < 4.5`):
+
+| Profile | Primitive (Class 0 vs Class 1) | Samples | Mean Class 0 / Class 1 | `t_raw` | `t_p99` | `t_p95` | Result |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `RoasbeefSecp384k1` | `ECDH.sharedSecret` (adversarial vs random `sk`) | `2 × 1,000` | `187.38 µs` / `186.84 µs` | `-0.70` | `+0.16` | `+2.12` | **PASS** |
+| `RoasbeefSecp384k1` | `CTSigningCore.muSig2PartialSign` (`d,k1,k2=1/n-1` vs random, ×10) | `2 × 2,000` | `4.99 µs` / `4.98 µs` | `-0.36` | `+2.01` | `+0.87` | **PASS** |
+| `RoasbeefSecp384k1` | `MuSig2.partialSign` (shared key/session, adversarial vs random nonces) | `2 × 2,000` | `1.50 µs` / `1.50 µs` | `+1.48` | `-0.26` | `-0.49` | **PASS** |
+| `CallebtcSecp384k1` | `ECDH.sharedSecret` (adversarial vs random `sk`) | `2 × 1,000` | `188.53 µs` / `188.70 µs` | `-1.42` | `-1.06` | `-0.28` | **PASS** |
+| `CallebtcSecp384k1` | `CTSigningCore.muSig2PartialSign` (`d,k1,k2=1/n-1` vs random, ×10) | `2 × 2,000` | `4.86 µs` / `4.86 µs` | `+1.06` | `+1.67` | `+1.04` | **PASS** |
+| `CallebtcSecp384k1` | `MuSig2.partialSign` (shared key/session, adversarial vs random nonces) | `2 × 2,000` | `1.50 µs` / `1.50 µs` | `+0.80` | `-0.26` | `-0.91` | **PASS** |

@@ -213,6 +213,8 @@ EOF
   cmake -S "$WORK_DIR/callebtc" -B "$WORK_DIR/callebtc-build" \
     -DSECP384K1_ENABLE_MODULE_SCHNORRSIG=ON \
     -DSECP384K1_ENABLE_MODULE_EXTRAKEYS=ON \
+    -DSECP384K1_ENABLE_MODULE_ECDH=ON \
+    -DSECP384K1_ENABLE_MODULE_MUSIG=ON \
     -DSECP384K1_BUILD_TESTS=OFF \
     -DSECP384K1_BUILD_EXHAUSTIVE_TESTS=OFF \
     -DSECP384K1_BUILD_BENCHMARK=OFF \
@@ -224,7 +226,9 @@ EOF
 #include <stdlib.h>
 #include <string.h>
 #include "secp384k1.h"
+#include "secp384k1_ecdh.h"
 #include "secp384k1_extrakeys.h"
+#include "secp384k1_musig.h"
 #include "secp384k1_schnorrsig.h"
 
 static int hexval(char c) {
@@ -329,6 +333,140 @@ int main(int argc, char **argv) {
         fputc('\n', out);
     }
     fclose(out);
+
+    /* Stage 6: Emit ECDH + MuSig2 black-box reference tuples (argv[3]). */
+    if (argc >= 4) {
+        FILE *s6 = fopen(argv[3], "w");
+        if (!s6) { perror("fopen stage6"); return 1; }
+        unsigned char sks[3][48];
+        secp384k1_pubkey pks[3];
+        secp384k1_keypair kps[3];
+        unsigned char pk_comp[3][49];
+        unsigned char pk_uncomp[3][97];
+        for (int i = 0; i < 3; i++) {
+            memset(sks[i], 0, 48);
+            sks[i][0] = (unsigned char)(0x11 + i * 0x22);
+            sks[i][23] = (unsigned char)(0x70 + i);
+            sks[i][47] = (unsigned char)(i + 1);
+            if (!secp384k1_ec_pubkey_create(ctx, &pks[i], sks[i])) return 10;
+            if (!secp384k1_keypair_create(ctx, &kps[i], sks[i])) return 11;
+            size_t clen = 49, ulen = 97;
+            if (!secp384k1_ec_pubkey_serialize(ctx, pk_comp[i], &clen, &pks[i], SECP384K1_EC_COMPRESSED) || clen != 49) return 12;
+            if (!secp384k1_ec_pubkey_serialize(ctx, pk_uncomp[i], &ulen, &pks[i], SECP384K1_EC_UNCOMPRESSED) || ulen != 97) return 13;
+            fprintf(s6, "PUBKEY\t%d\t", i);
+            print_hex(s6, sks[i], 48); fputc('\t', s6);
+            print_hex(s6, pk_comp[i], 49); fputc('\t', s6);
+            print_hex(s6, pk_uncomp[i], 97); fputc('\n', s6);
+        }
+        /* ECDH pairs (0,1), (1,2), (2,0) */
+        for (int i = 0; i < 3; i++) {
+            int j = (i + 1) % 3;
+            unsigned char sec_ab[48], sec_ba[48];
+            if (!secp384k1_ecdh(ctx, sec_ab, &pks[j], sks[i], NULL, NULL)) return 14;
+            if (!secp384k1_ecdh(ctx, sec_ba, &pks[i], sks[j], NULL, NULL)) return 15;
+            if (memcmp(sec_ab, sec_ba, 48) != 0) return 16;
+            fprintf(s6, "ECDH\t%d-%d\t", i, j);
+            print_hex(s6, sks[i], 48); fputc('\t', s6);
+            print_hex(s6, pk_comp[j], 49); fputc('\t', s6);
+            print_hex(s6, sec_ab, 48); fputc('\n', s6);
+        }
+
+        /* MuSig2 scenarios: 0=2-of-2 untweaked full opts, 1=3-of-3 dup+plain+xonly tweaks, 2=2-of-2 all-same minimal opts */
+        for (int scen = 0; scen < 3; scen++) {
+            int n_signers = (scen == 1) ? 3 : 2;
+            int idx_map[3] = { 0, 1, 0 };
+            if (scen == 2) { idx_map[0] = 0; idx_map[1] = 0; }
+            const secp384k1_pubkey *pk_ptrs[3];
+            for (int k = 0; k < n_signers; k++) pk_ptrs[k] = &pks[idx_map[k]];
+
+            secp384k1_xonly_pubkey agg_xpk;
+            secp384k1_musig_keyagg_cache cache;
+            if (!secp384k1_musig_pubkey_agg(ctx, &agg_xpk, &cache, pk_ptrs, (size_t)n_signers)) return 20;
+
+            unsigned char tweak_plain[48] = {0}, tweak_xonly[48] = {0};
+            if (scen == 1) {
+                tweak_plain[0] = 0x2a; tweak_plain[47] = 0x19;
+                tweak_xonly[0] = 0x5c; tweak_xonly[47] = 0x91;
+                secp384k1_pubkey tweaked_pk;
+                if (!secp384k1_musig_pubkey_ec_tweak_add(ctx, &tweaked_pk, &cache, tweak_plain)) return 21;
+                if (!secp384k1_musig_pubkey_xonly_tweak_add(ctx, &tweaked_pk, &cache, tweak_xonly)) return 22;
+                if (!secp384k1_xonly_pubkey_from_pubkey(ctx, &agg_xpk, NULL, &tweaked_pk)) return 23;
+            }
+
+            secp384k1_pubkey agg_full_pk;
+            unsigned char agg_comp[49], agg_xbytes[48];
+            size_t clen = 49;
+            if (!secp384k1_musig_pubkey_get(ctx, &agg_full_pk, &cache)) return 24;
+            if (!secp384k1_ec_pubkey_serialize(ctx, agg_comp, &clen, &agg_full_pk, SECP384K1_EC_COMPRESSED) || clen != 49) return 25;
+            if (!secp384k1_xonly_pubkey_serialize(ctx, agg_xbytes, &agg_xpk)) return 26;
+
+            unsigned char msg48[48], extra48[48];
+            for (int b = 0; b < 48; b++) {
+                msg48[b] = (unsigned char)((b * 7 + scen * 13 + 5) & 0xff);
+                extra48[b] = (unsigned char)((b * 11 + scen * 3 + 1) & 0xff);
+            }
+
+            secp384k1_musig_secnonce secnonces[3];
+            secp384k1_musig_pubnonce pubnonces[3];
+            const secp384k1_musig_pubnonce *pubnonce_ptrs[3];
+            unsigned char secrands_orig[3][48];
+            unsigned char pubnonces_ser[3][98];
+            for (int k = 0; k < n_signers; k++) {
+                unsigned char sr[48];
+                for (int b = 0; b < 48; b++) sr[b] = (unsigned char)((b * 3 + k * 29 + scen * 7 + 1) & 0xff);
+                memcpy(secrands_orig[k], sr, 48);
+                int ok;
+                if (scen == 2) {
+                    ok = secp384k1_musig_nonce_gen(ctx, &secnonces[k], &pubnonces[k], sr, NULL, &pks[idx_map[k]], NULL, NULL, NULL);
+                } else {
+                    ok = secp384k1_musig_nonce_gen(ctx, &secnonces[k], &pubnonces[k], sr, sks[idx_map[k]], &pks[idx_map[k]], msg48, &cache, extra48);
+                }
+                if (!ok) return 27;
+                if (!secp384k1_musig_pubnonce_serialize(ctx, pubnonces_ser[k], &pubnonces[k])) return 28;
+                pubnonce_ptrs[k] = &pubnonces[k];
+            }
+
+            secp384k1_musig_aggnonce aggnonce;
+            unsigned char aggnonce_ser[98];
+            if (!secp384k1_musig_nonce_agg(ctx, &aggnonce, pubnonce_ptrs, (size_t)n_signers)) return 29;
+            if (!secp384k1_musig_aggnonce_serialize(ctx, aggnonce_ser, &aggnonce)) return 30;
+
+            secp384k1_musig_session session;
+            if (!secp384k1_musig_nonce_process(ctx, &session, &aggnonce, msg48, &cache)) return 31;
+
+            secp384k1_musig_partial_sig psigs[3];
+            const secp384k1_musig_partial_sig *psig_ptrs[3];
+            unsigned char psigs_ser[3][48];
+            for (int k = 0; k < n_signers; k++) {
+                if (!secp384k1_musig_partial_sign(ctx, &psigs[k], &secnonces[k], &kps[idx_map[k]], &cache, &session)) return 32;
+                if (!secp384k1_musig_partial_sig_verify(ctx, &psigs[k], &pubnonces[k], &pks[idx_map[k]], &cache, &session)) return 33;
+                if (!secp384k1_musig_partial_sig_serialize(ctx, psigs_ser[k], &psigs[k])) return 34;
+                psig_ptrs[k] = &psigs[k];
+            }
+
+            unsigned char final_sig[96];
+            if (!secp384k1_musig_partial_sig_agg(ctx, final_sig, &session, psig_ptrs, (size_t)n_signers)) return 35;
+            if (!secp384k1_schnorrsig_verify(ctx, final_sig, msg48, 48, &agg_xpk)) return 36;
+
+            fprintf(s6, "MUSIG\t%d\t%d\t", scen, n_signers);
+            print_hex(s6, agg_comp, 49); fputc('\t', s6);
+            print_hex(s6, agg_xbytes, 48); fputc('\t', s6);
+            print_hex(s6, tweak_plain, 48); fputc('\t', s6);
+            print_hex(s6, tweak_xonly, 48); fputc('\t', s6);
+            print_hex(s6, msg48, 48); fputc('\t', s6);
+            print_hex(s6, extra48, 48); fputc('\t', s6);
+            print_hex(s6, aggnonce_ser, 98); fputc('\t', s6);
+            print_hex(s6, final_sig, 96);
+            for (int k = 0; k < n_signers; k++) {
+                fprintf(s6, "\t%d:", idx_map[k]);
+                print_hex(s6, secrands_orig[k], 48); fputc(':', s6);
+                print_hex(s6, pubnonces_ser[k], 98); fputc(':', s6);
+                print_hex(s6, psigs_ser[k], 48);
+            }
+            fputc('\n', s6);
+        }
+        fclose(s6);
+    }
     secp384k1_context_destroy(ctx);
     return 0;
 }
@@ -347,7 +485,7 @@ PYEOF
 
   LIB_SECP="$(find "$WORK_DIR/callebtc-build" \( -name 'libsecp384k1.a' -o -name 'libsecp384k1*.dylib' -o -name 'libsecp384k1*.so*' \) | head -n 1)"
   cc -O2 -I"$WORK_DIR/callebtc/include" "$WORK_DIR/callebtc_xval.c" "$LIB_SECP" -Wl,-rpath,"$(dirname "$LIB_SECP")" -o "$WORK_DIR/callebtc_xval"
-  "$WORK_DIR/callebtc_xval" "$WORK_DIR/callebtc.tsv" "$WORK_DIR/c-fresh.tsv"
+  "$WORK_DIR/callebtc_xval" "$WORK_DIR/callebtc.tsv" "$WORK_DIR/c-fresh.tsv" "$WORK_DIR/c-stage6.tsv"
 
   # Build SwiftSecp384k1 module and verify fresh Go + MIT C signatures in Swift
   find "$ROOT_DIR/Sources" -name '*.swift' -print0 | sort -z | xargs -0 \
@@ -412,11 +550,145 @@ for line in cText.split(separator: "\n") {
     cCount += 1
 }
 print("SwiftSecp384k1 matched 100% bit-for-bit sign + verify on \(cCount)/\(cCount) MIT C callebtc@5ec1579 tuples.")
+
+let s6Text = try String(contentsOfFile: CommandLine.arguments[3], encoding: .utf8)
+var s6Sks: [SecretKey<CallebtcSecp384k1>] = []
+var s6Pks: [PublicKey<CallebtcSecp384k1>] = []
+var pubCount = 0, ecdhCount = 0, musigCount = 0
+for line in s6Text.split(separator: "\n") {
+    let cols = line.split(separator: "\t").map(String.init)
+    switch cols[0] {
+    case "PUBKEY":
+        let skBytes = decodeHex(cols[2])
+        let comp = decodeHex(cols[3])
+        let uncomp = decodeHex(cols[4])
+        let sk = try SecretKey<CallebtcSecp384k1>(rawRepresentation: skBytes)
+        precondition(sk.compressedPublicKey.rawRepresentation == comp, "Compressed pubkey mismatch")
+        precondition(sk.compressedPublicKey.uncompressedRepresentation == uncomp, "Uncompressed pubkey mismatch")
+        let parsedComp = try PublicKey<CallebtcSecp384k1>(rawRepresentation: comp)
+        let parsedUncomp = try PublicKey<CallebtcSecp384k1>(uncompressedRepresentation: uncomp)
+        precondition(parsedComp == parsedUncomp && parsedComp == sk.compressedPublicKey)
+        s6Sks.append(sk)
+        s6Pks.append(parsedComp)
+        pubCount += 1
+    case "ECDH":
+        let sk = try SecretKey<CallebtcSecp384k1>(rawRepresentation: decodeHex(cols[2]))
+        let peer = try PublicKey<CallebtcSecp384k1>(rawRepresentation: decodeHex(cols[3]))
+        let expected = decodeHex(cols[4])
+        let got = try ECDH<CallebtcSecp384k1>.sharedSecret(secretKey: sk, publicKey: peer)
+        got.withUnsafeBytes { buf in
+            precondition(Array(buf) == expected, "ECDH shared secret mismatch on \(cols[1])")
+        }
+        ecdhCount += 1
+    case "MUSIG":
+        let scen = Int(cols[1])!
+        let nSigners = Int(cols[2])!
+        let expAggComp = decodeHex(cols[3])
+        let expAggX = decodeHex(cols[4])
+        let tweakPlain = decodeHex(cols[5])
+        let tweakXOnly = decodeHex(cols[6])
+        let msg48 = decodeHex(cols[7])
+        let extra48 = decodeHex(cols[8])
+        let expAggNonce = decodeHex(cols[9])
+        let expFinalSig = decodeHex(cols[10])
+
+        var idxs: [Int] = []
+        var secRands: [[UInt8]] = []
+        var expPubNonces: [[UInt8]] = []
+        var expPSigs: [[UInt8]] = []
+        for k in 0..<nSigners {
+            let parts = cols[11 + k].split(separator: ":").map(String.init)
+            idxs.append(Int(parts[0])!)
+            secRands.append(decodeHex(parts[1]))
+            expPubNonces.append(decodeHex(parts[2]))
+            expPSigs.append(decodeHex(parts[3]))
+        }
+
+        var keyAgg = try MuSig2<CallebtcSecp384k1>.KeyAggContext(publicKeys: idxs.map { s6Pks[$0] })
+        if scen == 1 {
+            keyAgg = try keyAgg.applyingPlainTweak(tweakPlain)
+            keyAgg = try keyAgg.applyingXOnlyTweak(tweakXOnly)
+        }
+        precondition(keyAgg.aggregatedPublicKey.rawRepresentation == expAggComp, "MuSig2 agg comp mismatch scen=\(scen)")
+        precondition(keyAgg.aggregatedXOnlyPublicKey.rawRepresentation == expAggX, "MuSig2 agg xonly mismatch scen=\(scen)")
+
+        var secNonces: [MuSig2<CallebtcSecp384k1>.SecretNonce] = []
+        var pubNonces: [MuSig2<CallebtcSecp384k1>.PublicNonce] = []
+        for k in 0..<nSigners {
+            var randCopy = secRands[k]
+            let (sn, pn): (MuSig2<CallebtcSecp384k1>.SecretNonce, MuSig2<CallebtcSecp384k1>.PublicNonce)
+            if scen == 2 {
+                (sn, pn) = try MuSig2<CallebtcSecp384k1>.generateNonce(
+                    sessionRandomness: &randCopy,
+                    publicKey: s6Pks[idxs[k]]
+                )
+            } else {
+                (sn, pn) = try MuSig2<CallebtcSecp384k1>.generateNonce(
+                    sessionRandomness: &randCopy,
+                    secretKey: s6Sks[idxs[k]],
+                    publicKey: s6Pks[idxs[k]],
+                    aggregatedPublicKey: keyAgg.aggregatedXOnlyPublicKey,
+                    message: msg48,
+                    extraInput: extra48
+                )
+            }
+            precondition(randCopy.allSatisfy { $0 == 0 }, "sessionRandomness not wiped in place")
+            precondition(pn.rawRepresentation == expPubNonces[k], "MuSig2 pubnonce mismatch scen=\(scen) k=\(k)")
+            secNonces.append(sn)
+            pubNonces.append(pn)
+        }
+
+        let aggNonce = try MuSig2<CallebtcSecp384k1>.aggregateNonces(pubNonces)
+        precondition(aggNonce.rawRepresentation == expAggNonce, "MuSig2 aggnonce mismatch scen=\(scen)")
+
+        let session = try MuSig2<CallebtcSecp384k1>.Session(
+            aggregatedNonce: aggNonce,
+            message: msg48,
+            keyAggContext: keyAgg
+        )
+
+        var psigs: [MuSig2<CallebtcSecp384k1>.PartialSignature] = []
+        for k in 0..<nSigners {
+            var sn = secNonces[k]
+            let psig = try MuSig2<CallebtcSecp384k1>.partialSign(
+                secretNonce: &sn,
+                secretKey: s6Sks[idxs[k]],
+                keyAggContext: keyAgg,
+                session: session
+            )
+            precondition(sn.isConsumed, "SecretNonce not consumed")
+            precondition(psig.rawRepresentation == expPSigs[k], "MuSig2 partial sig mismatch scen=\(scen) k=\(k)")
+            precondition(
+                MuSig2<CallebtcSecp384k1>.verifyPartialSignature(
+                    psig,
+                    publicNonce: pubNonces[k],
+                    publicKey: s6Pks[idxs[k]],
+                    keyAggContext: keyAgg,
+                    session: session
+                ),
+                "MuSig2 partial verify failed scen=\(scen) k=\(k)"
+            )
+            psigs.append(psig)
+        }
+
+        let finalSig = try MuSig2<CallebtcSecp384k1>.aggregatePartialSignatures(psigs, session: session)
+        precondition(finalSig.rawRepresentation == expFinalSig, "MuSig2 final sig mismatch scen=\(scen)")
+        precondition(
+            Schnorr<CallebtcSecp384k1>.verify(finalSig, for: msg48, publicKey: keyAgg.aggregatedXOnlyPublicKey),
+            "Schnorr verify failed on MuSig2 final sig scen=\(scen)"
+        )
+        musigCount += 1
+    default:
+        preconditionFailure("Unexpected stage6 line kind: \(cols[0])")
+    }
+}
+precondition(pubCount == 3 && ecdhCount == 3 && musigCount == 3)
+print("SwiftSecp384k1 matched 100% bit-for-bit Stage 6 PublicKey (\(pubCount)), ECDH (\(ecdhCount)), and MuSig2 (\(musigCount) full scenarios) against MIT C callebtc@5ec1579.")
 EOF
 
   swiftc -O -I "$WORK_DIR" "$WORK_DIR/SwiftXVal.swift" "$WORK_DIR/SwiftSecp384k1.o" -o "$WORK_DIR/SwiftXVal"
-  "$WORK_DIR/SwiftXVal" "$WORK_DIR/go-fresh.json" "$WORK_DIR/c-fresh.tsv"
-  echo "Verified 3-way Schnorr black-box cross-validation across Go, MIT C, and SwiftSecp384k1."
+  "$WORK_DIR/SwiftXVal" "$WORK_DIR/go-fresh.json" "$WORK_DIR/c-fresh.tsv" "$WORK_DIR/c-stage6.tsv"
+  echo "Verified 3-way Schnorr + Stage 6 ECDH/MuSig2 black-box cross-validation across Go, MIT C, and SwiftSecp384k1."
 }
 
 case "$MODE" in

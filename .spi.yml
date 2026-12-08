@@ -1,0 +1,6 @@
+# Copyright the SwiftSecp384k1 contributors.
+# SPDX-License-Identifier: MIT
+version: 1
+builder:
+  configs:
+    - documentation_targets: [SwiftSecp384k1]
