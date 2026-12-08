@@ -1,8 +1,9 @@
 # SwiftSecp384k1
 
 Experimental, **zero-dependency, Swift-standard-library-only** SwiftPM library
-implementing custom 384-bit Koblitz-style (`j = 0`) elliptic curve arithmetic
-and x-only Schnorr signature verification with **compile-time profile
+implementing custom 384-bit Koblitz-style (`j = 0`) elliptic curve arithmetic,
+x-only Schnorr signature verification, randomized batch verification, and an
+isolated Stage 5 constant-time signing layer with **compile-time profile
 isolation** across both public `secp384k1` definitions.
 
 > **Warning — Experimental, Non-Standard, and Ecosystem Divergence**
@@ -13,9 +14,13 @@ isolation** across both public `secp384k1` definitions.
 >   e.g. `x = 4` lifts on both curves).
 > - Like every elliptic curve, `secp384k1` is **not post-quantum** (vulnerable
 >   to Shor's algorithm).
-> - Initial scope covers **x-only public-key parsing and Schnorr verification
->   only** (no private-key generation, signing, ECDSA, ECDH, or wallet/asset
->   integration). Use **synthetic test keys only**.
+> - `v0.1.0` shipped verification-only; `main` adds an **experimental** Stage 5
+>   constant-time signing layer (`SecretKey<Profile>`, `Schnorr<Profile>.sign`,
+>   audited via Release WMO disassembly and `dudect` Welch's `t`-test; see
+>   [ADR-002](docs/adr/ADR-002-constant-time-signing-layer.md) and
+>   [Security Model](docs/security.md)). ECDSA, ECDH, and wallet/asset
+>   integration remain out of scope; do **not** secure real funds without
+>   independent binary/hardware auditing.
 
 ## Compile-Time Curve Profiles (`Secp384k1Profile`)
 
@@ -49,10 +54,10 @@ for details.
 
 | Platform | Configuration | Status |
 | --- | --- | --- |
-| macOS (arm64, Swift 6.4) | SwiftPM Debug & Release, Swift 6 mode, zero-Foundation (`SwiftSecp384k1.o` + `--build-system native` / direct `swiftc`) | Verified locally (Stages 0–4 + batch verify, 36/36 tests, 97%+ coverage) |
-| iOS Simulator (iOS 16+ target, `iphonesimulator27.2`) | `xcodebuild test` (`iPhone 17`, strict concurrency, `-warnings-as-errors`) | Verified locally (Stages 0–4 + batch verify, 36/36 tests) |
-| Linux (`swift:5.9-jammy`, Swift 5.9) | SwiftPM Debug & Release, zero-Foundation `ldd` linkage | Verified locally in Docker (Stages 0–4 + batch verify, CI configured) |
-| Linux (`swift:6.0-noble`, Swift 6.0) | SwiftPM Debug & Release, Swift 6 mode, ELF hardening, libFuzzer+ASan | Verified locally in Docker (Stages 0–4 + batch verify, CI configured) |
+| macOS (arm64, Swift 6.4) | SwiftPM Debug & Release, Swift 6 mode, zero-Foundation (`SwiftSecp384k1.o` + `--build-system native` / direct `swiftc`), Stage 5 CT disassembly & `dudect` | Verified locally & in GitHub Actions (Stages 0–5, 41/41 tests, 97.63% coverage) |
+| iOS Simulator (iOS 16+ target, `iphonesimulator27.2`) | `xcodebuild test` (`iPhone 17`, strict concurrency, `-warnings-as-errors`) | Verified locally & in GitHub Actions (Stages 0–5, 41/41 tests) |
+| Linux (`swift:5.9-jammy`, Swift 5.9) | SwiftPM Debug & Release, zero-Foundation `ldd` linkage | Verified locally in Docker & in GitHub Actions (Stages 0–5, 41/41 tests) |
+| Linux (`swift:6.0-noble`, Swift 6.0) | SwiftPM Debug & Release, Swift 6 mode, ELF hardening, repeatable build, `libFuzzer+ASan` | Verified locally in Docker & in GitHub Actions (Stages 0–5, 41/41 tests) |
 
 ## Quick Verification
 
@@ -62,20 +67,22 @@ python3 scripts/check-source-headers.py
 python3 scripts/check-no-deps.py
 python3 scripts/verify-curve-params.py
 python3 scripts/check-vectors.py
-find Sources Tests Fuzz/Sources Examples Benchmarks/SwiftSecp384k1Benchmarks/Sources Benchmarks/Microbenchmarks -name '*.swift' -not -path '*/.build/*' -print0 | sort -z | xargs -0 \
+./scripts/check-ct-disassembly.sh
+find Sources Tests Fuzz/Sources Examples Benchmarks/SwiftSecp384k1Benchmarks/Sources Benchmarks/Microbenchmarks Benchmarks/CTTimingAudit -name '*.swift' -not -path '*/.build/*' -print0 | sort -z | xargs -0 \
   swift format lint --strict --configuration .swift-format
 swift build --only-use-versions-from-resolved-file -Xswiftc -strict-concurrency=complete -Xswiftc -warnings-as-errors
 swift test -c release -Xswiftc -strict-concurrency=complete -Xswiftc -warnings-as-errors
 swift test -Xswiftc -strict-concurrency=complete -Xswiftc -warnings-as-errors
-(cd Examples/SwiftSecp384k1Consumer && swift build -c release -Xswiftc -strict-concurrency=complete -Xswiftc -warnings-as-errors && swift run -c release)
+(cd Examples/SwiftSecp384k1Consumer && swift build --only-use-versions-from-resolved-file -c release -Xswiftc -strict-concurrency=complete -Xswiftc -warnings-as-errors && swift run --only-use-versions-from-resolved-file -c release)
 ./scripts/check-linkage.sh
 ```
 
 ## Documentation
 
 - [ADR-001: Dual-Profile Curve & Schnorr Spec](docs/adr/ADR-001-curve-and-encoding-spec.md)
+- [ADR-002: Stage 5 Dedicated Constant-Time Signing Layer](docs/adr/ADR-002-constant-time-signing-layer.md)
 - [Architecture](docs/architecture.md)
-- [Benchmarks (Stage 4 Optimization & Evaluation)](docs/benchmarks.md)
+- [Benchmarks (Stages 4 & 5 + `dudect` Audit)](docs/benchmarks.md)
 - [Testing & Cross-Verification](docs/testing.md)
 - [Builds & Repeatability](docs/builds.md)
 - [Compiler Warning Policy](docs/compiler-warnings.md)

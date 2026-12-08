@@ -107,7 +107,7 @@ final class Stage1ArithmeticTests: XCTestCase {
     }
 
     private func verifyProfileVectors<P: Secp384k1InternalProfile>(
-        _ profileType: P.Type,
+        _: P.Type,
         resourceName: String,
         expectedProfile: String
     ) throws {
@@ -253,7 +253,7 @@ final class Stage1ArithmeticTests: XCTestCase {
     }
 
     private func verifyAlgebraicLaws<P: Secp384k1InternalProfile>(
-        _ profileType: P.Type,
+        _: P.Type,
         seed: UInt64
     ) throws {
         var state = seed
@@ -313,7 +313,7 @@ final class Stage1ArithmeticTests: XCTestCase {
         }
     }
 
-    private func verifyCompleteScalarBitMatrix<P: Secp384k1InternalProfile>(_ profileType: P.Type) throws {
+    private func verifyCompleteScalarBitMatrix<P: Secp384k1InternalProfile>(_: P.Type) throws {
         // Test every bit position 0..<384 with a one-hot 48-byte big-endian scalar (since 2^383 < n).
         for position in 0..<UInt384Limbs.bitWidth {
             var bytes = [UInt8](repeating: 0, count: CurveSpec.scalarByteCount)

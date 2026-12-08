@@ -45,6 +45,57 @@ enum FixedWidthByteReader {
         }
         return raw
     }
+
+    /// Reads exactly `destination.count` bytes directly into caller-owned storage so callers
+    /// handling secrets can install `defer { CTZeroizer.zeroize(&destination) }` before ingesting
+    /// any bytes (preventing un-wiped copied prefixes on error paths).
+    static func readExactInto<Bytes: Collection>(
+        _ bytes: Bytes,
+        into destination: inout [UInt8]
+    ) throws where Bytes.Element == UInt8 {
+        let expected = destination.count
+        if let array = bytes as? [UInt8] {
+            guard array.count == expected else {
+                throw SwiftSecp384k1Error.invalidByteLength(expected: expected, actual: array.count)
+            }
+            for idx in 0..<expected {
+                destination[idx] = array[idx]
+            }
+            return
+        }
+        if let slice = bytes as? ArraySlice<UInt8> {
+            guard slice.count == expected else {
+                throw SwiftSecp384k1Error.invalidByteLength(expected: expected, actual: slice.count)
+            }
+            var idx = 0
+            for byte in slice {
+                destination[idx] = byte
+                idx += 1
+            }
+            return
+        }
+        if let contiguous = bytes as? ContiguousArray<UInt8> {
+            guard contiguous.count == expected else {
+                throw SwiftSecp384k1Error.invalidByteLength(expected: expected, actual: contiguous.count)
+            }
+            for idx in 0..<expected {
+                destination[idx] = contiguous[idx]
+            }
+            return
+        }
+
+        var count = 0
+        for byte in bytes {
+            if count == expected {
+                throw SwiftSecp384k1Error.invalidByteLength(expected: expected, actual: nil)
+            }
+            destination[count] = byte
+            count += 1
+        }
+        guard count == expected else {
+            throw SwiftSecp384k1Error.invalidByteLength(expected: expected, actual: count)
+        }
+    }
 }
 
 /// Fixed-size 384-bit unsigned integer stored internally as six little-endian 64-bit limbs.

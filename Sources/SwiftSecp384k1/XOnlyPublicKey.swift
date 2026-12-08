@@ -52,6 +52,21 @@ public struct XOnlyPublicKey<Profile: Secp384k1Profile>: Equatable, Hashable, Se
         assert(self.xBytes == self.point.x.bigEndianBytes)
     }
 
+    /// Internal constructor from an already-validated even-`y` affine point (used by `SecretKey`).
+    ///
+    /// Re-verifies the curve equation and even-`y` parity as defense-in-depth against invalid-curve
+    /// or hardware-fault states.
+    init?(validatedEvenYPoint point: AffinePoint<Profile>) {
+        guard Profile.verifiedKind != nil, point.hasEvenY else {
+            return nil
+        }
+        guard (try? AffinePoint<Profile>(x: point.x, y: point.y)) != nil else {
+            return nil
+        }
+        self.point = point
+        self.xBytes = point.x.bigEndianBytes
+    }
+
     /// Canonical 48-byte big-endian x-only public key encoding.
     public var rawRepresentation: [UInt8] {
         xBytes

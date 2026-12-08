@@ -62,7 +62,7 @@ public func fuzzOneInput(_ start: UnsafePointer<UInt8>, _ count: Int) -> CInt {
             precondition(payload.count == CurveSpec.signatureByteCount)
             precondition(sig.rawRepresentation == payload)
         }
-    case 8, 9, 10, 11:
+    case 8, 9, 10:
         // End-to-end Roasbeef Schnorr verification: pubkey(48) || signature(96) || arbitrary message.
         let pkEnd = min(payload.count, CurveSpec.publicKeyByteCount)
         let sigEnd = min(payload.count, pkEnd + CurveSpec.signatureByteCount)
@@ -106,6 +106,12 @@ public func fuzzOneInput(_ start: UnsafePointer<UInt8>, _ count: Int) -> CInt {
         } else {
             precondition(!okOneShot)
         }
+    case 11:
+        // Stage 5 Roasbeef CT SecretKey parsing + deterministic/aux Schnorr.sign round-trip.
+        fuzzSignRoundTrip(payload: payload, as: RoasbeefSecp384k1.self)
+    case 15:
+        // Stage 5 Callebtc CT SecretKey parsing + deterministic/aux Schnorr.sign round-trip.
+        fuzzSignRoundTrip(payload: payload, as: CallebtcSecp384k1.self)
     default:
         // End-to-end Callebtc Schnorr verification: pubkey(48) || signature(96) || arbitrary message.
         let pkEnd = min(payload.count, CurveSpec.publicKeyByteCount)
@@ -153,4 +159,43 @@ public func fuzzOneInput(_ start: UnsafePointer<UInt8>, _ count: Int) -> CInt {
     }
 
     return 0
+}
+
+private func fuzzSignRoundTrip<Profile: Secp384k1Profile>(
+    payload: [UInt8],
+    as _: Profile.Type
+) {
+    let skEnd = min(payload.count, CurveSpec.scalarByteCount)
+    let auxEnd = min(payload.count, skEnd + CurveSpec.fieldByteCount)
+    let skBytes = payload[0..<skEnd]
+    let auxBytes = payload[skEnd..<auxEnd]
+    let msg = payload[auxEnd..<payload.count]
+
+    let canonicalScalar = try? CanonicalScalarBytes<Profile>(skBytes)
+    let isValidSecret = canonicalScalar != nil && skBytes.contains(where: { $0 != 0 })
+    do {
+        let sk = try SecretKey<Profile>(rawRepresentation: skBytes)
+        precondition(isValidSecret, "SecretKey accepted an invalid secret scalar")
+        let detSig = try Schnorr<Profile>.signDeterministic(msg, with: sk)
+        precondition(Schnorr<Profile>.verify(detSig, for: msg, publicKey: sk.publicKey))
+        if auxBytes.count == CurveSpec.fieldByteCount {
+            let auxSig = try Schnorr<Profile>.sign(msg, with: sk, auxiliaryRandomness: auxBytes)
+            precondition(Schnorr<Profile>.verify(auxSig, for: msg, publicKey: sk.publicKey))
+        } else {
+            do {
+                _ = try Schnorr<Profile>.sign(msg, with: sk, auxiliaryRandomness: auxBytes)
+                preconditionFailure("Schnorr.sign accepted wrong-length auxiliaryRandomness")
+            } catch SwiftSecp384k1Error.invalidByteLength {
+                // Expected length rejection.
+            }
+        }
+    } catch SwiftSecp384k1Error.invalidByteLength {
+        precondition(skBytes.count != CurveSpec.scalarByteCount)
+    } catch SwiftSecp384k1Error.scalarOutOfRange {
+        precondition(skBytes.count == CurveSpec.scalarByteCount && !isValidSecret)
+    } catch SwiftSecp384k1Error.signingFailed {
+        // Negligible probability (k == 0), permitted only as explicit signingFailed.
+    } catch {
+        preconditionFailure("Unexpected error in Stage 5 fuzzSignRoundTrip: \(error)")
+    }
 }

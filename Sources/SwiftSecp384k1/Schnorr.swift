@@ -71,6 +71,16 @@ public struct SchnorrSignature<Profile: Secp384k1Profile>: Equatable, Hashable, 
         self.s = Scalar<Profile>(sScalar)
     }
 
+    /// Internal constructor from already-validated canonical field/scalar components (used by `Schnorr.sign`).
+    ///
+    /// Derives `rBytes` from `r` directly so `r` and its big-endian encoding share a single source of truth.
+    init(uncheckedValidatedR r: FieldElement<Profile>, s: Scalar<Profile>) {
+        precondition(Profile.verifiedKind != nil)
+        self.r = r
+        self.rBytes = r.bigEndianBytes
+        self.s = s
+    }
+
     /// Canonical 96-byte big-endian signature encoding (`R.x || s`).
     public var rawRepresentation: [UInt8] {
         var out = [UInt8]()
@@ -110,8 +120,9 @@ public struct SchnorrSignature<Profile: Secp384k1Profile>: Equatable, Hashable, 
 /// 4. Compute `R = [s]G + [-e mod n]P`, reject if `R` is infinity (`R.Z == 0`), and accept iff
 ///    affine `R.x == r` and affine `R.y` is **even**.
 ///
-/// - Warning: Experimental, non-standard, not post-quantum. Initial release supports public
-///   verification only (no signing or private-key APIs).
+/// - Warning: Experimental, non-standard, and not post-quantum. Provides public single/batch
+///   verification (Stage 3–4, variable-time) and an isolated Stage 5 constant-time signing layer
+///   (`sign`, `signDeterministic`, `sign(_:with:auxiliaryRandomness:)`; see `ADR-002` and `docs/security.md`).
 public enum Schnorr<Profile: Secp384k1Profile>: Sendable {
     /// Verifies a parsed ``SchnorrSignature`` over an arbitrary-length `message` under `publicKey`.
     public static func verify<Message: Collection>(

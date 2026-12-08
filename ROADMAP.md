@@ -83,8 +83,36 @@ dual-profile `secp384k1` curve and Schnorr verifier pinned in
   3-way Go/MIT-C/Swift cross-validation, and dual Claude & Codex security
   reviews.
 
-## Explicitly Out of Scope (Initial `v0.1.0` Release)
+## Stage 5 — Dedicated Constant-Time Signing Layer (Completed on `main`)
 
-- Private-key generation, signing, and nonce derivation
+- Designed and documented [ADR-002](docs/adr/ADR-002-constant-time-signing-layer.md)
+  introducing a strictly isolated constant-time (CT) arithmetic and signing
+  layer (`CTArithmetic.swift`, `CTPoint.swift`, `SecretKey.swift`,
+  `SchnorrSign.swift`) without touching Stage 4 public verification fast paths.
+- Implemented `@_optimize(none) @inline(never)` `CTMask.barrier` and
+  `CTZeroizer`, pure bitwise `CTLimbArithmetic` (zero `Bool` carry/borrow
+  branches), branch-free `CTFieldElement` (CT Fermat inversion) and `CTScalar`
+  (zero-branch `CTSigningCore.finalizeScalar*`), Renes–Costello–Batina (2015)
+  complete projective `a = 0` formulas (`Algorithm 7` / `Algorithm 9`), 4×16
+  strided comb full-table linear scans (`92` doublings + `96` additions),
+  `SHA384.finalizeAndWipe()`, `SecretKey<Profile>` (automatic `CTZeroizer`
+  `Storage.deinit` wiping, CT `==`, redacted descriptions, non-`Hashable`), and
+  `Schnorr<Profile>.sign` / `signDeterministic` / `sign(_:with:auxiliaryRandomness:)`
+  with post-sign fault-injection verification.
+- Verified with:
+  - **Release WMO ARM64 disassembly gate (`scripts/check-ct-disassembly.sh`)**:
+    `0/0` conditional branches across all specialized CT arithmetic, RCB point,
+    and scalar finalization kernels + preserved `CTZeroizer` calls in
+    `SecretKey.Storage.deinit`
+  - **Release `dudect` Welch's `t`-test (`Benchmarks/CTTimingAudit`)**: `10/10`
+    checks pass (`|t| < 2.0`, threshold `4.5`) across both profiles
+  - **3-way bit-for-bit upstream sign + verify parity**: `5/5` tuples against
+    Go `Roasbeef@b6cb651` and `5/5` tuples against MIT C `callebtc@5ec1579`
+  - **`41/41` tests & `97.63%` line coverage** across macOS Swift 6.4, iOS
+    Simulator, Linux Swift 5.9, Linux Swift 6.0, repeatable builds, ELF
+    hardening, and `libFuzzer + ASan` (hardened after dual Claude & Codex reviews)
+
+## Explicitly Out of Scope
+
 - ECDSA, ECDH, Recovery, MuSig2, ElligatorSwift, Silent Payments, SEC 1 / DER
 - Production key management, wallet integration, or post-quantum claims

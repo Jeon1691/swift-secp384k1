@@ -79,8 +79,23 @@ struct SwiftSecp384k1Consumer {
             )
         )
 
+        // End-to-end Stage 5 constant-time signing & deterministic parity check for both profiles.
+        var secretOne = [UInt8](repeating: 0, count: CurveSpec.scalarByteCount)
+        secretOne[CurveSpec.scalarByteCount - 1] = 1
+        let roasbeefSk = try SecretKey<RoasbeefSecp384k1>(rawRepresentation: secretOne)
+        let roasbeefSigned = try Schnorr<RoasbeefSecp384k1>.signDeterministic(msgABC, with: roasbeefSk)
+        precondition(roasbeefSigned == roasbeefSig)
+
+        let callebtcSk = try SecretKey<CallebtcSecp384k1>(rawRepresentation: secretOne)
+        let callebtcSigned = try Schnorr<CallebtcSecp384k1>.signDeterministic(msgABC, with: callebtcSk)
+        precondition(callebtcSigned == callebtcSig)
+
+        let randomSk = try SecretKey<RoasbeefSecp384k1>()
+        let randomSig = try Schnorr<RoasbeefSecp384k1>.sign(msgABC, with: randomSk)
+        precondition(Schnorr<RoasbeefSecp384k1>.verify(randomSig, for: msgABC, publicKey: randomSk.publicKey))
+
         print(
-            "SwiftSecp384k1Consumer: verified compile-time profiles, XOnlyPublicKey, and Schnorr "
+            "SwiftSecp384k1Consumer: verified compile-time profiles, XOnlyPublicKey, Schnorr verify/batch, and CT sign "
                 + "(\(RoasbeefSecp384k1.curveIdentifier), \(CallebtcSecp384k1.curveIdentifier))."
         )
     }

@@ -33,7 +33,7 @@ jobs:
         run: python3 scripts/check-vectors.py
       - name: First-party Swift coding standards (swift format lint --strict)
         run: |
-          find Sources Tests Fuzz/Sources Examples Benchmarks/SwiftSecp384k1Benchmarks/Sources Benchmarks/Microbenchmarks -name '*.swift' -not -path '*/.build/*' -print0 | sort -z | xargs -0 \
+          find Sources Tests Fuzz/Sources Examples Benchmarks/SwiftSecp384k1Benchmarks/Sources Benchmarks/Microbenchmarks Benchmarks/CTTimingAudit -name '*.swift' -not -path '*/.build/*' -print0 | sort -z | xargs -0 \
             swift format lint --strict --configuration .swift-format
 
   macos:
@@ -60,8 +60,8 @@ jobs:
       - name: Consumer SwiftPM smoke test and zero-Foundation linkage gate
         run: |
           (cd Examples/SwiftSecp384k1Consumer && \
-            swift build -c release -Xswiftc -strict-concurrency=complete -Xswiftc -warnings-as-errors && \
-            swift run -c release)
+            swift build --only-use-versions-from-resolved-file -c release -Xswiftc -strict-concurrency=complete -Xswiftc -warnings-as-errors && \
+            swift run --only-use-versions-from-resolved-file -c release)
           ./scripts/check-linkage.sh
 
   ios-simulator:
@@ -127,6 +127,6 @@ jobs:
       - name: Consumer SwiftPM smoke test and zero-Foundation linkage gate
         run: |
           (cd Examples/SwiftSecp384k1Consumer && \
-            swift build -c release -Xswiftc -strict-concurrency=complete -Xswiftc -warnings-as-errors && \
-            swift run -c release)
+            swift build --only-use-versions-from-resolved-file -c release -Xswiftc -strict-concurrency=complete -Xswiftc -warnings-as-errors && \
+            swift run --only-use-versions-from-resolved-file -c release)
           ./scripts/check-linkage.sh Examples/SwiftSecp384k1Consumer/.build/release/SwiftSecp384k1Consumer

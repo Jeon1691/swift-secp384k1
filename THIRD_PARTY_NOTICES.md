@@ -23,7 +23,7 @@ No upstream source files from external repositories are vendored into
 
 ## Algorithmic Provenance & Design References
 
-Stage 1–4 algorithms in `Sources/SwiftSecp384k1/` are original clean-room Swift
+Stage 1–5 algorithms in `Sources/SwiftSecp384k1/` are original clean-room Swift
 implementations informed by the following published cryptographic literature
 and open specifications (no third-party source code was copied):
 
@@ -49,3 +49,10 @@ and open specifications (no third-party source code was copied):
 - **Biehl, Meyer, and Müller (CRYPTO 2000)**: *"Differential Fault Attacks on
   Elliptic Curve Cryptosystems"* — invalid-curve verification invariant enforced
   on all `a = 0` point ingress (`Point.swift`, `XOnlyPublicKey.swift`).
+- **Renes, Costello, and Batina (EUROCRYPT 2016 / ePrint 2015/1060)**:
+  *"Complete addition formulas for prime order elliptic curves"* — exception-free
+  complete homogeneous projective formulas for `a = 0` (`Algorithm 7` complete
+  addition and `Algorithm 9` complete doubling in `CTPoint.swift`).
+- **Reparaz, Balasch, and Verbauwhede (DATE 2017)**: *"Dude, is my code
+  constant time?"* (`dudect`) — Welch's two-sample `t`-test methodology used in
+  `Benchmarks/CTTimingAudit/main.swift`.

@@ -4,6 +4,50 @@ All notable changes to `SwiftSecp384k1` are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Stage 5 dedicated constant-time (CT) experimental BIP-340-style 384-bit
+  Schnorr signing layer ([ADR-002](docs/adr/ADR-002-constant-time-signing-layer.md),
+  hardened after dual read-only peer review by Claude & Codex):
+  - Strictly isolated CT primitives (`CTArithmetic.swift`): `@_optimize(none)
+    @inline(never)` `CTMask.barrier` and `CTZeroizer`, pure bitwise
+    `CTLimbArithmetic` (`0/0` LLVM carry/borrow branches), branch-free
+    `CTFieldElement<Profile>` with CT Fermat inversion, and branch-free
+    `CTScalar<Profile>` with `CTSigningCore.finalizeScalar{Roasbeef,Callebtc}`
+  - Exception-free complete projective curve arithmetic (`CTPoint.swift`):
+    Renes–Costello–Batina (2015) `Algorithm 7` (complete addition) and
+    `Algorithm 9` (complete doubling) for `a = 0`, plus 4×16 strided comb
+    `scalarMultiplyGeneratorCT` using full 16-entry linear table scans
+  - Compile-time profile-isolated `SecretKey<Profile>` (`SecretKey.swift`):
+    CSPRNG key generation (`1 <= d < n`), CT `[d]G` & even-`y` `d'` derivation
+    via concrete `CTSigningCore`, pre-deferred `readExactInto` secret ingress,
+    reference-counted heap `Storage` wiped via raw-`storeBytes` `CTZeroizer` in
+    `deinit`, `withExtendedLifetime`-guarded CT `==` and `withUnsafeBytes`,
+    redacted `description`/`debugDescription`, empty `CustomReflectable` mirror,
+    and non-`Hashable`
+  - `Schnorr<Profile>.sign`, `signDeterministic`, and
+    `sign(_:with:auxiliaryRandomness:)` (`SchnorrSign.swift`) with single-pass
+    message snapshotting, `SHA384.finalizeAndWipe()` working-state erasure, and
+    wire-reparse post-sign fault-injection verification (`~231 µs` deterministic,
+    `~241–243 µs` hedged, `~128 µs` `SecretKey.init` in SwiftPM Release)
+  - Automated Release WMO disassembly + relocation gate
+    (`scripts/check-ct-disassembly.sh`, wired into `.github/workflows/security.yml`),
+    Release `dudect` Welch's `t`-test (`Benchmarks/CTTimingAudit/main.swift`,
+    `10/10` pass with `|t_raw|, |t_p99|, |t_p95| < 2.5`), 3-way Go/MIT-C/Swift
+    bit-for-bit signing + verification parity (`scripts/reproduce-upstream-checks.sh --schnorr`),
+    expanded `FuzzTarget.swift` signing oracle + synthetic seeds, Consumer
+    signing smoke test, and `Stage5CTSigningTests.swift` (`41/41` tests,
+    `97.63%` line coverage)
+
+### Changed
+- Remediated all 46 open SonarCloud findings across GitHub Actions, Python,
+  Swift, and shell scripts (pinned `--only-use-versions-from-resolved-file` on
+  Consumer SwiftPM commands, hardened `check-no-deps.py` binary path resolution
+  and `ldd --` option-injection guard, reduced cognitive complexity `<= 15` in
+  Python tooling, refactored `accumulateRow` and `evaluateGLVStraussLoop`,
+  removed unused test parameters, modernized shell `[[ ... ]]` and `local`
+  parameter bindings, and documented immutable provenance URIs in
+  `sonar-project.properties`).
+
 ## [0.1.0] - 2026-12-07
 
 ### Added

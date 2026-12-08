@@ -112,27 +112,9 @@ def serialize_point(pt: Point) -> dict:
     return {"infinity": False, "x": hex48(pt[0]), "y": hex48(pt[1])}
 
 
-def build_profile_vectors(name: str, cfg: dict) -> dict:
-    c = cfg["c"]
-    p = R - c
-    n = cfg["n"]
-    b = cfg["b"]
-    g = (cfg["gx"], cfg["gy"])
-    seed_label = cfg["seed"]
-
-    require(ec_is_on_curve(g, p, b), f"{name}: generator not on curve")
-    require(ec_mul(n, g, p) is None, f"{name}: [n]G != infinity")
-
-    # 1. X-only lift_x vectors (both valid residues and invalid non-residues)
-    lift_xs: list[int] = list(range(16)) + [
-        cfg["gx"],
-        p - c,
-        1 << 383,
-        p - 2,
-        p - 1,
-    ]
-    for counter in range(16):
-        lift_xs.append(derive_uint384(seed_label, "lift_x", counter) % p)
+def _build_lift_x_cases(name: str, cfg: dict, c: int, p: int, b: int, seed_label: str) -> list[dict]:
+    lift_xs: list[int] = list(range(16)) + [cfg["gx"], p - c, 1 << 383, p - 2, p - 1]
+    lift_xs.extend(derive_uint384(seed_label, "lift_x", counter) % p for counter in range(16))
 
     lift_x_cases = []
     valid_count = 0
@@ -147,18 +129,13 @@ def build_profile_vectors(name: str, cfg: dict) -> dict:
             lift_x_cases.append({"x": hex48(x), "isOnCurve": False, "evenY": None})
 
     require(valid_count >= 12 and invalid_count >= 10, f"{name}: insufficient lift_x coverage")
+    return lift_x_cases
 
-    p4 = ec_lift_x(4, p, b)
-    require(p4 is not None, f"{name}: expected x=4 to lift on curve")
 
-    # 2. Point doubling vectors
-    doubling_inputs: list[tuple[int, int]] = [
-        g,
-        ec_neg(g, p),
-        p4,
-        ec_mul(2, g, p),
-        ec_mul(3, g, p),
-    ]
+def _build_doubling_and_addition_cases(
+    g: tuple[int, int], p4: tuple[int, int], p: int, n: int, b: int, seed_label: str
+) -> tuple[list[dict], list[dict]]:
+    doubling_inputs: list[Point] = [g, ec_neg(g, p), p4, ec_mul(2, g, p), ec_mul(3, g, p)]
     for counter in range(8):
         k = (derive_uint384(seed_label, "dbl", counter) % (n - 1)) + 1
         doubling_inputs.append(ec_mul(k, g, p))
@@ -168,19 +145,10 @@ def build_profile_vectors(name: str, cfg: dict) -> dict:
         require(pt is not None and ec_is_on_curve(pt, p, b), "Invalid doubling input")
         dbl = ec_add(pt, pt, p)
         require(ec_is_on_curve(dbl, p, b), "Invalid doubling output")
-        doubling_cases.append(
-            {
-                "p": serialize_point(pt),
-                "result": serialize_point(dbl),
-            }
-        )
+        doubling_cases.append({"p": serialize_point(pt), "result": serialize_point(dbl)})
 
-    # 3. Point addition vectors (distinct, doubling-via-add, inverse->infinity, arbitrary)
-    add_pairs: list[tuple[tuple[int, int], tuple[int, int]]] = [
-        (g, g),
-        (g, ec_neg(g, p)),
-        (g, p4),
-        (p4, ec_neg(p4, p)),
+    add_pairs: list[tuple[Point, Point]] = [
+        (g, g), (g, ec_neg(g, p)), (g, p4), (p4, ec_neg(p4, p)),
         (ec_mul(2, g, p), ec_mul(3, g, p)),
         (ec_mul(5, g, p), ec_mul(5, g, p)),
         (ec_mul(7, g, p), ec_neg(ec_mul(7, g, p), p)),
@@ -195,38 +163,18 @@ def build_profile_vectors(name: str, cfg: dict) -> dict:
         require(pt1 is not None and pt2 is not None, "Expected finite addition inputs")
         res = ec_add(pt1, pt2, p)
         require(ec_is_on_curve(res, p, b), "Invalid addition output")
-        addition_cases.append(
-            {
-                "p": serialize_point(pt1),
-                "q": serialize_point(pt2),
-                "result": serialize_point(res),
-            }
-        )
+        addition_cases.append({"p": serialize_point(pt1), "q": serialize_point(pt2), "result": serialize_point(res)})
+    return doubling_cases, addition_cases
 
-    # 4. Scalar multiplication of generator G
+
+def _build_scalar_mul_cases(
+    g: tuple[int, int], p4: tuple[int, int], p: int, n: int, b: int, seed_label: str
+) -> tuple[list[dict], list[dict]]:
     gen_scalars = [
-        0,
-        1,
-        2,
-        3,
-        4,
-        7,
-        10,
-        (1 << 64) - 1,
-        1 << 64,
-        1 << 128,
-        1 << 192,
-        1 << 256,
-        1 << 320,
-        (1 << 383) - 1,
-        1 << 383,
-        (n - 1) // 2,
-        (n + 1) // 2,
-        n - 2,
-        n - 1,
+        0, 1, 2, 3, 4, 7, 10, (1 << 64) - 1, 1 << 64, 1 << 128, 1 << 192,
+        1 << 256, 1 << 320, (1 << 383) - 1, 1 << 383, (n - 1) // 2, (n + 1) // 2, n - 2, n - 1,
     ]
-    for counter in range(8):
-        gen_scalars.append(derive_uint384(seed_label, "mul_g", counter) % n)
+    gen_scalars.extend(derive_uint384(seed_label, "mul_g", counter) % n for counter in range(8))
 
     scalar_mul_gen = []
     for k in dict.fromkeys(gen_scalars):
@@ -234,80 +182,80 @@ def build_profile_vectors(name: str, cfg: dict) -> dict:
         require(ec_is_on_curve(res, p, b), "Invalid [k]G result")
         scalar_mul_gen.append({"k": hex48(k), "result": serialize_point(res)})
 
-    # 5. Scalar multiplication of arbitrary non-generator points (liftX(4) and [7]G)
     p7g = ec_mul(7, g, p)
     require(p7g is not None, "Expected [7]G finite")
     arb_cases = []
     for base_idx, base_pt in enumerate((p4, p7g)):
         base_scalars = [
-            0,
-            1,
-            2,
-            n - 1,
+            0, 1, 2, n - 1,
             derive_uint384(seed_label, f"mul_arb_{base_idx}", 0) % n,
             derive_uint384(seed_label, f"mul_arb_{base_idx}", 1) % n,
         ]
         for k in dict.fromkeys(base_scalars):
             res = ec_mul(k, base_pt, p)
             require(ec_is_on_curve(res, p, b), "Invalid [k]P result")
-            arb_cases.append(
-                {
-                    "k": hex48(k),
-                    "p": serialize_point(base_pt),
-                    "result": serialize_point(res),
-                }
-            )
+            arb_cases.append({"k": hex48(k), "p": serialize_point(base_pt), "result": serialize_point(res)})
+    return scalar_mul_gen, arb_cases
 
-    # 6. Pre-Stage-3 Schnorr-shaped linear combinations: R = [s]G + [-e mod n]P
+
+def _normalize_even_y(scalar: int, pt: tuple[int, int], p: int, n: int) -> tuple[int, tuple[int, int]]:
+    if pt[1] & 1:
+        return n - scalar, (pt[0], p - pt[1])
+    return scalar, pt
+
+
+def _build_schnorr_eq_cases(g: tuple[int, int], p: int, n: int, seed_label: str) -> list[dict]:
     schnorr_eq_cases = []
     for counter in range(6):
         d_priv = (derive_uint384(seed_label, "schnorr_d", counter) % (n - 1)) + 1
         pub_raw = ec_mul(d_priv, g, p)
         require(pub_raw is not None, "Expected finite pubkey")
-        if pub_raw[1] & 1:
-            d_priv = n - d_priv
-            pub_even = (pub_raw[0], p - pub_raw[1])
-        else:
-            pub_even = pub_raw
+        d_priv, pub_even = _normalize_even_y(d_priv, pub_raw, p, n)
+
         k_nonce = (derive_uint384(seed_label, "schnorr_k", counter) % (n - 1)) + 1
-        r_pt = ec_mul(k_nonce, g, p)
-        require(r_pt is not None, "Expected finite R")
-        if r_pt[1] & 1:
-            k_nonce = n - k_nonce
-            r_pt = (r_pt[0], p - r_pt[1])
+        r_raw = ec_mul(k_nonce, g, p)
+        require(r_raw is not None, "Expected finite R")
+        k_nonce, r_pt = _normalize_even_y(k_nonce, r_raw, p, n)
+
         e_chal = derive_uint384(seed_label, "schnorr_e", counter) % n
         s_val = (k_nonce + e_chal * d_priv) % n
-        # Independent check: [s]G + [-e]P == R
         computed = ec_add(ec_mul(s_val, g, p), ec_mul((-e_chal) % n, pub_even, p), p)
         require(computed == r_pt, "Schnorr linear combination mismatch")
         schnorr_eq_cases.append(
-            {
-                "s": hex48(s_val),
-                "e": hex48(e_chal),
-                "pubkeyX": hex48(pub_even[0]),
-                "result": serialize_point(computed),
-            }
+            {"s": hex48(s_val), "e": hex48(e_chal), "pubkeyX": hex48(pub_even[0]), "result": serialize_point(computed)}
         )
 
-    # Include an infinity cancellation case: s = e * d (mod n) => [s]G + [-e]P == infinity.
     d_inf = 5
-    pub_inf = ec_mul(d_inf, g, p)
-    require(pub_inf is not None, "Expected finite pub_inf")
-    if pub_inf[1] & 1:
-        d_inf = n - d_inf
-        pub_inf = (pub_inf[0], p - pub_inf[1])
+    pub_inf_raw = ec_mul(d_inf, g, p)
+    require(pub_inf_raw is not None, "Expected finite pub_inf")
+    d_inf, pub_inf = _normalize_even_y(d_inf, pub_inf_raw, p, n)
     e_inf = 123456789
     s_inf = (e_inf * d_inf) % n
-    inf_check = ec_add(ec_mul(s_inf, g, p), ec_mul((-e_inf) % n, pub_inf, p), p)
-    require(inf_check is None, "Expected infinity cancellation case")
+    require(ec_add(ec_mul(s_inf, g, p), ec_mul((-e_inf) % n, pub_inf, p), p) is None, "Expected infinity cancellation case")
     schnorr_eq_cases.append(
-        {
-            "s": hex48(s_inf),
-            "e": hex48(e_inf),
-            "pubkeyX": hex48(pub_inf[0]),
-            "result": serialize_point(None),
-        }
+        {"s": hex48(s_inf), "e": hex48(e_inf), "pubkeyX": hex48(pub_inf[0]), "result": serialize_point(None)}
     )
+    return schnorr_eq_cases
+
+
+def build_profile_vectors(name: str, cfg: dict) -> dict:
+    c = cfg["c"]
+    p = R - c
+    n = cfg["n"]
+    b = cfg["b"]
+    g = (cfg["gx"], cfg["gy"])
+    seed_label = cfg["seed"]
+
+    require(ec_is_on_curve(g, p, b), f"{name}: generator not on curve")
+    require(ec_mul(n, g, p) is None, f"{name}: [n]G != infinity")
+
+    lift_x_cases = _build_lift_x_cases(name, cfg, c, p, b, seed_label)
+    p4 = ec_lift_x(4, p, b)
+    require(p4 is not None, f"{name}: expected x=4 to lift on curve")
+
+    doubling_cases, addition_cases = _build_doubling_and_addition_cases(g, p4, p, n, b, seed_label)
+    scalar_mul_gen, arb_cases = _build_scalar_mul_cases(g, p4, p, n, b, seed_label)
+    schnorr_eq_cases = _build_schnorr_eq_cases(g, p, n, seed_label)
 
     return {
         "profile": name,
@@ -322,7 +270,7 @@ def build_profile_vectors(name: str, cfg: dict) -> dict:
     }
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Generate or verify Stage 2 point arithmetic test vectors.")
     parser.add_argument("--check", action="store_true", help="Verify committed fixtures and manifest without writing.")
     args = parser.parse_args(argv)
@@ -365,11 +313,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if check_mode:
         print("Verified Stage 2 fixtures match scripts/generate-stage2-vectors.py byte-for-byte.")
-        return 0
+        return
 
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()

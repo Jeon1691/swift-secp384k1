@@ -25,7 +25,7 @@ WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
 clone_roasbeef() {
-  if [ ! -d "$WORK_DIR/roasbeef" ]; then
+  if [[ ! -d "$WORK_DIR/roasbeef" ]]; then
     echo "=== [Roasbeef/secp384k1] Cloning $ROASBEEF_COMMIT ==="
     git clone --quiet --filter=blob:none --no-checkout "$ROASBEEF_URL" "$WORK_DIR/roasbeef"
     git -C "$WORK_DIR/roasbeef" checkout --quiet "$ROASBEEF_COMMIT"
@@ -33,7 +33,7 @@ clone_roasbeef() {
 }
 
 clone_callebtc() {
-  if [ ! -d "$WORK_DIR/callebtc" ]; then
+  if [[ ! -d "$WORK_DIR/callebtc" ]]; then
     echo "=== [callebtc/secp384k1] Cloning $CALLEBTC_COMMIT ==="
     git clone --quiet --filter=blob:none --no-checkout "$CALLEBTC_URL" "$WORK_DIR/callebtc"
     git -C "$WORK_DIR/callebtc" checkout --quiet "$CALLEBTC_COMMIT"
@@ -168,6 +168,8 @@ func main() {
 
 	type Fresh struct {
 		Label      string `json:"label"`
+		SecretKey  string `json:"secretKey"`
+		AuxHex     string `json:"auxHex"`
 		PublicKey  string `json:"publicKey"`
 		MessageHex string `json:"messageHex"`
 		Signature  string `json:"signature"`
@@ -185,11 +187,18 @@ func main() {
 		if err != nil { panic(err) }
 		var aux [48]byte
 		aux[0] = byte(idx)
-		sig := priv.Sign(msg, &aux)
+		var sig [96]byte
+		if idx == 0 {
+			sig = priv.Sign(msg, nil)
+		} else {
+			sig = priv.Sign(msg, &aux)
+		}
 		pk := priv.PublicKey().Bytes()
 		if !priv.PublicKey().Verify(msg, &sig) { panic("go self-verify failed") }
 		fresh = append(fresh, Fresh{
 			Label:      fmt.Sprintf("go-fresh-%d", idx),
+			SecretKey:  hex.EncodeToString(sk[:]),
+			AuxHex:     hex.EncodeToString(aux[:]),
 			PublicKey:  hex.EncodeToString(pk[:]),
 			MessageHex: hex.EncodeToString(msg),
 			Signature:  hex.EncodeToString(sig[:]),
@@ -293,13 +302,25 @@ int main(int argc, char **argv) {
         if (i > 1) { sk[0] = 0x3c; sk[23] = (unsigned char)(0x20 + i); }
         secp384k1_keypair kp;
         secp384k1_xonly_pubkey xpk;
-        unsigned char pk_ser[48], sig[96];
+        unsigned char pk_ser[48], sig[96], aux[48] = {0};
         if (!secp384k1_keypair_create(ctx, &kp, sk)) return 2;
         if (!secp384k1_keypair_xonly_pub(ctx, &xpk, NULL, &kp)) return 3;
         if (!secp384k1_xonly_pubkey_serialize(ctx, pk_ser, &xpk)) return 4;
-        if (!secp384k1_schnorrsig_sign_custom(ctx, sig, msgs[i], lens[i], &kp, NULL)) return 5;
+        if (i == 0) {
+            if (!secp384k1_schnorrsig_sign_custom(ctx, sig, msgs[i], lens[i], &kp, NULL)) return 5;
+        } else {
+            aux[0] = (unsigned char)i;
+            aux[47] = (unsigned char)(0xA0 + i);
+            secp384k1_schnorrsig_extraparams ep = SECP384K1_SCHNORRSIG_EXTRAPARAMS_INIT;
+            ep.ndata = aux;
+            if (!secp384k1_schnorrsig_sign_custom(ctx, sig, msgs[i], lens[i], &kp, &ep)) return 5;
+        }
         if (!secp384k1_schnorrsig_verify(ctx, sig, msgs[i], lens[i], &xpk)) return 6;
         fprintf(out, "c-fresh-%d\t", i);
+        print_hex(out, sk, 48);
+        fputc('\t', out);
+        print_hex(out, aux, 48);
+        fputc('\t', out);
         print_hex(out, pk_ser, 48);
         fputc('\t', out);
         if (lens[i] == 0) fputc('-', out); else print_hex(out, msgs[i], lens[i]);
@@ -353,6 +374,8 @@ func decodeHex(_ s: String) -> [UInt8] {
 
 struct FreshEntry: Decodable {
     let label: String
+    let secretKey: String
+    let auxHex: String
     let publicKey: String
     let messageHex: String
     let signature: String
@@ -361,24 +384,34 @@ struct FreshEntry: Decodable {
 let goData = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
 let goEntries = try JSONDecoder().decode([FreshEntry].self, from: goData)
 for e in goEntries {
+    let sk = decodeHex(e.secretKey), aux = decodeHex(e.auxHex)
     let pk = decodeHex(e.publicKey), msg = decodeHex(e.messageHex), sig = decodeHex(e.signature)
     precondition(Schnorr<RoasbeefSecp384k1>.verify(signature: sig, for: msg, publicKeyBytes: pk), "Failed Go \(e.label)")
+    let swiftSk = try SecretKey<RoasbeefSecp384k1>(rawRepresentation: sk)
+    precondition(swiftSk.publicKey.rawRepresentation == pk, "Pubkey mismatch Go \(e.label)")
+    let swiftSig = try Schnorr<RoasbeefSecp384k1>.sign(msg, with: swiftSk, auxiliaryRandomness: aux)
+    precondition(swiftSig.rawRepresentation == sig, "Deterministic CT sign mismatch Go \(e.label)")
     var bad = sig; bad[95] ^= 1
     precondition(!Schnorr<RoasbeefSecp384k1>.verify(signature: bad, for: msg, publicKeyBytes: pk), "Tampered Go \(e.label)")
 }
-print("SwiftSecp384k1 verified \(goEntries.count)/\(goEntries.count) fresh Go Roasbeef@b6cb651 signatures (+ tamper checks).")
+print("SwiftSecp384k1 matched 100% bit-for-bit sign + verify on \(goEntries.count)/\(goEntries.count) Go Roasbeef@b6cb651 tuples.")
 
 let cText = try String(contentsOfFile: CommandLine.arguments[2], encoding: .utf8)
 var cCount = 0
 for line in cText.split(separator: "\n") {
     let cols = line.split(separator: "\t").map(String.init)
-    let label = cols[0], pk = decodeHex(cols[1]), msg = decodeHex(cols[2]), sig = decodeHex(cols[3])
+    let label = cols[0], sk = decodeHex(cols[1]), aux = decodeHex(cols[2])
+    let pk = decodeHex(cols[3]), msg = decodeHex(cols[4]), sig = decodeHex(cols[5])
     precondition(Schnorr<CallebtcSecp384k1>.verify(signature: sig, for: msg, publicKeyBytes: pk), "Failed C \(label)")
+    let swiftSk = try SecretKey<CallebtcSecp384k1>(rawRepresentation: sk)
+    precondition(swiftSk.publicKey.rawRepresentation == pk, "Pubkey mismatch C \(label)")
+    let swiftSig = try Schnorr<CallebtcSecp384k1>.sign(msg, with: swiftSk, auxiliaryRandomness: aux)
+    precondition(swiftSig.rawRepresentation == sig, "Deterministic CT sign mismatch C \(label)")
     var bad = sig; bad[95] ^= 1
     precondition(!Schnorr<CallebtcSecp384k1>.verify(signature: bad, for: msg, publicKeyBytes: pk), "Tampered C \(label)")
     cCount += 1
 }
-print("SwiftSecp384k1 verified \(cCount)/\(cCount) fresh MIT C callebtc@5ec1579 signatures (+ tamper checks).")
+print("SwiftSecp384k1 matched 100% bit-for-bit sign + verify on \(cCount)/\(cCount) MIT C callebtc@5ec1579 tuples.")
 EOF
 
   swiftc -O -I "$WORK_DIR" "$WORK_DIR/SwiftXVal.swift" "$WORK_DIR/SwiftSecp384k1.o" -o "$WORK_DIR/SwiftXVal"

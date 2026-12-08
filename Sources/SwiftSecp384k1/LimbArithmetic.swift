@@ -139,64 +139,34 @@ enum LimbArithmetic {
         out.w6 = r0.highWord
 
         // Row 1: lhs.l1 * rhs -> w1..w7
-        out.w7 = accumulateRow(
-            factor: lhs.l1,
-            rhs: rhs,
-            w0: &out.w1,
-            w1: &out.w2,
-            w2: &out.w3,
-            w3: &out.w4,
-            w4: &out.w5,
-            w5: &out.w6
-        )
+        var row = (out.w1, out.w2, out.w3, out.w4, out.w5, out.w6)
+        out.w7 = accumulateRow(factor: lhs.l1, rhs: rhs, into: &row)
+        out.w1 = row.0
 
         // Row 2: lhs.l2 * rhs -> w2..w8
-        out.w8 = accumulateRow(
-            factor: lhs.l2,
-            rhs: rhs,
-            w0: &out.w2,
-            w1: &out.w3,
-            w2: &out.w4,
-            w3: &out.w5,
-            w4: &out.w6,
-            w5: &out.w7
-        )
+        row = (row.1, row.2, row.3, row.4, row.5, out.w7)
+        out.w8 = accumulateRow(factor: lhs.l2, rhs: rhs, into: &row)
+        out.w2 = row.0
 
         // Row 3: lhs.l3 * rhs -> w3..w9
-        out.w9 = accumulateRow(
-            factor: lhs.l3,
-            rhs: rhs,
-            w0: &out.w3,
-            w1: &out.w4,
-            w2: &out.w5,
-            w3: &out.w6,
-            w4: &out.w7,
-            w5: &out.w8
-        )
+        row = (row.1, row.2, row.3, row.4, row.5, out.w8)
+        out.w9 = accumulateRow(factor: lhs.l3, rhs: rhs, into: &row)
+        out.w3 = row.0
 
         // Row 4: lhs.l4 * rhs -> w4..w10
-        out.w10 = accumulateRow(
-            factor: lhs.l4,
-            rhs: rhs,
-            w0: &out.w4,
-            w1: &out.w5,
-            w2: &out.w6,
-            w3: &out.w7,
-            w4: &out.w8,
-            w5: &out.w9
-        )
+        row = (row.1, row.2, row.3, row.4, row.5, out.w9)
+        out.w10 = accumulateRow(factor: lhs.l4, rhs: rhs, into: &row)
+        out.w4 = row.0
 
         // Row 5: lhs.l5 * rhs -> w5..w11
-        out.w11 = accumulateRow(
-            factor: lhs.l5,
-            rhs: rhs,
-            w0: &out.w5,
-            w1: &out.w6,
-            w2: &out.w7,
-            w3: &out.w8,
-            w4: &out.w9,
-            w5: &out.w10
-        )
+        row = (row.1, row.2, row.3, row.4, row.5, out.w10)
+        out.w11 = accumulateRow(factor: lhs.l5, rhs: rhs, into: &row)
+        out.w5 = row.0
+        out.w6 = row.1
+        out.w7 = row.2
+        out.w8 = row.3
+        out.w9 = row.4
+        out.w10 = row.5
 
         return out
     }
@@ -305,25 +275,15 @@ enum LimbArithmetic {
     private static func accumulateRow(
         factor: UInt64,
         rhs: UInt384Limbs,
-        w0: inout UInt64,
-        w1: inout UInt64,
-        w2: inout UInt64,
-        w3: inout UInt64,
-        w4: inout UInt64,
-        w5: inout UInt64
+        into w: inout (UInt64, UInt64, UInt64, UInt64, UInt64, UInt64)
     ) -> UInt64 {
-        let (n0, c0) = mac(w0, factor, rhs.l0, 0)
-        let (n1, c1) = mac(w1, factor, rhs.l1, c0)
-        let (n2, c2) = mac(w2, factor, rhs.l2, c1)
-        let (n3, c3) = mac(w3, factor, rhs.l3, c2)
-        let (n4, c4) = mac(w4, factor, rhs.l4, c3)
-        let (n5, c5) = mac(w5, factor, rhs.l5, c4)
-        w0 = n0
-        w1 = n1
-        w2 = n2
-        w3 = n3
-        w4 = n4
-        w5 = n5
+        let (n0, c0) = mac(w.0, factor, rhs.l0, 0)
+        let (n1, c1) = mac(w.1, factor, rhs.l1, c0)
+        let (n2, c2) = mac(w.2, factor, rhs.l2, c1)
+        let (n3, c3) = mac(w.3, factor, rhs.l3, c2)
+        let (n4, c4) = mac(w.4, factor, rhs.l4, c3)
+        let (n5, c5) = mac(w.5, factor, rhs.l5, c4)
+        w = (n0, n1, n2, n3, n4, n5)
         return c5
     }
 }

@@ -95,74 +95,33 @@ def construct_half_word_round3_carry_pair(n: int) -> tuple[int, int]:
     return a, b
 
 
-def build_profile_vectors(name: str, cfg: dict) -> dict:
-    c = cfg["c"]
-    p = R - c
-    n = cfg["n"]
-    d = R - n
-    b = cfg["b"]
-    seed_label = cfg["seed"]
-
+def _build_field_vectors(cfg: dict, c: int, p: int, b: int, seed_label: str) -> tuple[list[dict], list[dict], list[dict]]:
     field_edges = [
-        0,
-        1,
-        2,
-        c - 1,
-        c,
-        c + 1,
-        (1 << 64) - 1,
-        1 << 64,
-        (1 << 128) - 1,
-        (1 << 192) - 1,
-        (1 << 256) - 1,
-        (1 << 320) - 1,
-        (1 << 383) - 1,
-        1 << 383,
-        p - c - 1,
-        p - c,
-        p - c + 1,
-        p - 2,
-        p - 1,
-        cfg["gx"],
-        cfg["gy"],
-        p - cfg["gy"],
+        0, 1, 2, c - 1, c, c + 1,
+        (1 << 64) - 1, 1 << 64, (1 << 128) - 1, (1 << 192) - 1,
+        (1 << 256) - 1, (1 << 320) - 1, (1 << 383) - 1, 1 << 383,
+        p - c - 1, p - c, p - c + 1, p - 2, p - 1,
+        cfg["gx"], cfg["gy"], p - cfg["gy"],
     ]
-    for counter in range(16):
-        field_edges.append(derive_uint384(seed_label, "field", counter) % p)
+    field_edges.extend(derive_uint384(seed_label, "field", counter) % p for counter in range(16))
     for mask in (0xFFFFFFFFFFFFFFFF, 0x8000000000000000, 0x7FFFFFFFFFFFFFFF):
         candidate = 0
         for i in range(6):
             candidate |= ((mask ^ (i * 0x1111)) & 0xFFFFFFFFFFFFFFFF) << (64 * i)
         field_edges.append(candidate % p)
 
-    field_binary = []
     pair_indices = [
-        (0, 0),
-        (0, 1),
-        (1, 0),
-        (0, p - 1),
-        (p - 1, 0),
-        (p - 1, 1),
-        (1, p - 1),
-        (p - 1, p - 1),
-        (p - 2, p - 1),
-        (p - c, c),
-        (p - c, c - 1),
-        (p - c - 1, c + 1),
-        (p - c, p - c),
-        ((1 << 64) - 1, (1 << 64) - 1),
-        ((1 << 192) - 1, (1 << 192) - 1),
-        ((1 << 320) - 1, (1 << 383)),
-        (cfg["gx"], cfg["gy"]),
-        (cfg["gy"], p - cfg["gy"]),
+        (0, 0), (0, 1), (1, 0), (0, p - 1), (p - 1, 0), (p - 1, 1), (1, p - 1),
+        (p - 1, p - 1), (p - 2, p - 1), (p - c, c), (p - c, c - 1), (p - c - 1, c + 1),
+        (p - c, p - c), ((1 << 64) - 1, (1 << 64) - 1), ((1 << 192) - 1, (1 << 192) - 1),
+        ((1 << 320) - 1, (1 << 383)), (cfg["gx"], cfg["gy"]), (cfg["gy"], p - cfg["gy"]),
     ]
-    for i in range(len(field_edges)):
-        pair_indices.append((field_edges[i], field_edges[(i * 7 + 3) % len(field_edges)]))
+    pair_indices.extend((field_edges[i], field_edges[(i * 7 + 3) % len(field_edges)]) for i in range(len(field_edges)))
 
+    field_binary = []
     seen_pairs: set[tuple[int, int]] = set()
     for x, y in pair_indices:
-        x %= p
-        y %= p
+        x, y = x % p, y % p
         if (x, y) in seen_pairs:
             continue
         seen_pairs.add((x, y))
@@ -209,77 +168,40 @@ def build_profile_vectors(name: str, cfg: dict) -> dict:
                 "sqrt": hex48(cand) if has_sqrt else None,
             }
         )
+    return field_binary, field_unary, curve_rhs_sqrt
 
+
+def _build_scalar_vectors(name: str, n: int, d: int, seed_label: str) -> tuple[list[dict], list[dict]]:
     scalar_edges = [
-        0,
-        1,
-        2,
-        d - 1,
-        d,
-        d + 1,
-        (1 << 64) - 1,
-        1 << 64,
-        (1 << 128) - 1,
-        (1 << 192) - 1,
-        1 << 192,
-        (1 << 193) - 1,
-        (1 << 256) - 1,
-        (1 << 320) - 1,
-        (1 << 383) - 1,
-        1 << 383,
-        (n - 1) // 2,
-        (n + 1) // 2,
-        n - d,
-        n - 2,
-        n - 1,
+        0, 1, 2, d - 1, d, d + 1,
+        (1 << 64) - 1, 1 << 64, (1 << 128) - 1, (1 << 192) - 1, 1 << 192,
+        (1 << 193) - 1, (1 << 256) - 1, (1 << 320) - 1, (1 << 383) - 1, 1 << 383,
+        (n - 1) // 2, (n + 1) // 2, n - d, n - 2, n - 1,
     ]
-    for counter in range(16):
-        scalar_edges.append(derive_uint384(seed_label, "scalar", counter) % n)
+    scalar_edges.extend(derive_uint384(seed_label, "scalar", counter) % n for counter in range(16))
 
     constructed_pair = construct_half_word_round3_carry_pair(n)
+    scalar_pairs = [
+        (0, 0), (0, 1), (1, 0), (0, n - 1), (n - 1, 0), (n - 1, 1), (1, n - 1),
+        (n - 1, n - 1), (n - 2, n - 1), (n - d, d), (n - d, d - 1),
+        (n - 1, n - (d - 1)), (n - 1, n - d), (n - 1, n - (d + 1)),
+        (n - 1, n - 3 * d), constructed_pair,
+        ((n - 1) // 2, (n + 1) // 2), ((1 << 192) - 1, (1 << 192) - 1), ((1 << 383), (1 << 383)),
+    ]
+    scalar_pairs.extend((scalar_edges[i], scalar_edges[(i * 5 + 1) % len(scalar_edges)]) for i in range(len(scalar_edges)))
 
     scalar_binary = []
-    scalar_pairs = [
-        (0, 0),
-        (0, 1),
-        (1, 0),
-        (0, n - 1),
-        (n - 1, 0),
-        (n - 1, 1),
-        (1, n - 1),
-        (n - 1, n - 1),
-        (n - 2, n - 1),
-        (n - d, d),
-        (n - d, d - 1),
-        # Targeted Round-3 carry (c3 == 1) / Round-4 fixtures:
-        # (n - 1) * (n - (D + j)) places Round 3 at R + j (j = -1, 0, +1).
-        (n - 1, n - (d - 1)),
-        (n - 1, n - d),
-        (n - 1, n - (d + 1)),
-        # Targeted Round-2 high top word (b6 == 3 on Callebtc, b6 == 2 on Roasbeef).
-        (n - 1, n - 3 * d),
-        # Independently constructed (2^383, b) pair hitting b6 == 1 and c3 == 1.
-        constructed_pair,
-        ((n - 1) // 2, (n + 1) // 2),
-        ((1 << 192) - 1, (1 << 192) - 1),
-        ((1 << 383), (1 << 383)),
-    ]
-    for i in range(len(scalar_edges)):
-        scalar_pairs.append((scalar_edges[i], scalar_edges[(i * 5 + 1) % len(scalar_edges)]))
-
     seen_spairs: set[tuple[int, int]] = set()
     round3_carry_hits = 0
     max_b6 = 0
     for x, y in scalar_pairs:
-        x %= n
-        y %= n
+        x, y = x % n, y % n
         if (x, y) in seen_spairs:
             continue
         seen_spairs.add((x, y))
         b6, c3, expected_mul = scalar_reduce_wide_trace(x, y, n)
         max_b6 = max(max_b6, b6)
-        if c3 == 1:
-            round3_carry_hits += 1
+        round3_carry_hits += int(c3 == 1)
         scalar_binary.append(
             {
                 "a": hex48(x),
@@ -298,14 +220,22 @@ def build_profile_vectors(name: str, cfg: dict) -> dict:
         require(max_b6 >= 3, f"{name}: expected max b6 >= 3, got {max_b6}")
 
     scalar_unary = [
-        {
-            "a": hex48(x),
-            "neg": hex48((-x) % n),
-            "sqr": hex48((x * x) % n),
-        }
+        {"a": hex48(x), "neg": hex48((-x) % n), "sqr": hex48((x * x) % n)}
         for x in dict.fromkeys(scalar_edges)
     ]
+    return scalar_binary, scalar_unary
 
+
+def build_profile_vectors(name: str, cfg: dict) -> dict:
+    c = cfg["c"]
+    p = R - c
+    n = cfg["n"]
+    d = R - n
+    b = cfg["b"]
+    seed_label = cfg["seed"]
+
+    field_binary, field_unary, curve_rhs_sqrt = _build_field_vectors(cfg, c, p, b, seed_label)
+    scalar_binary, scalar_unary = _build_scalar_vectors(name, n, d, seed_label)
     digest_reduction = [
         {"input": hex48(v), "reduced": hex48(v % n)}
         for v in (0, 1, n - 1, n, n + 1, p - 1, p, p + 1, MAX_384 - 1, MAX_384)
@@ -326,7 +256,7 @@ def build_profile_vectors(name: str, cfg: dict) -> dict:
     }
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Generate or verify Stage 1 arithmetic test vectors.")
     parser.add_argument("--check", action="store_true", help="Verify committed fixtures and manifest without writing.")
     args = parser.parse_args(argv)
@@ -371,11 +301,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if check_mode:
         print("Verified Stage 1 fixtures match scripts/generate-stage1-vectors.py byte-for-byte.")
-        return 0
+        return
 
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()

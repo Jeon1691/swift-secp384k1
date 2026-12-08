@@ -171,6 +171,26 @@ private func runProfileBenchmarks<Profile: Secp384k1Profile>(
                 + "(\(Int((1.0 / perSig).rounded())) sigs/s, \(ratio / 100).\(fracStr)x vs single verify)"
         )
     }
+
+    // Stage 5 constant-time SecretKey derivation and Schnorr signing benchmarks.
+    let sks = try (0..<4).map { _ in try SecretKey<Profile>() }
+    let skRawList: [[UInt8]] = sks.map { sk in
+        sk.withUnsafeBytes { Array($0) }
+    }
+    _ = measureMedian(label: "SecretKey.init (CT [d]G + pubkey)", warmup: 20, iterations: 200) { i in
+        let ok = (try? SecretKey<Profile>(rawRepresentation: skRawList[i & 3])) != nil
+        return ok ? 1 : 0
+    }
+    _ = measureMedian(label: "Schnorr.signDeterministic (CT + self-verify)", warmup: 20, iterations: 200) { i in
+        let idx = i & 3
+        let sig = try? Schnorr<Profile>.signDeterministic(msgBytesList[idx], with: sks[idx])
+        return sig != nil ? 1 : 0
+    }
+    _ = measureMedian(label: "Schnorr.sign (CT hedged CSPRNG + self-verify)", warmup: 20, iterations: 200) { i in
+        let idx = i & 3
+        let sig = try? Schnorr<Profile>.sign(msgBytesList[idx], with: sks[idx])
+        return sig != nil ? 1 : 0
+    }
 }
 
 // All 12 unique-key valid vectors from Tests/SwiftSecp384k1Tests/Vectors/stage3-{roasbeef,callebtc}.json

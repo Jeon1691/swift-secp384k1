@@ -122,7 +122,7 @@ final class Stage2PointTests: XCTestCase {
 
     private static func decodeAffinePoint<P: Secp384k1Profile>(
         _ json: Stage2VectorFile.PointJSON,
-        as profileType: P.Type
+        as _: P.Type
     ) throws -> AffinePoint<P>? {
         if json.infinity {
             return nil
@@ -153,7 +153,7 @@ final class Stage2PointTests: XCTestCase {
     }
 
     private func verifyProfileVectors<P: Secp384k1Profile>(
-        _ profileType: P.Type,
+        _: P.Type,
         resourceName: String,
         expectedProfile: String
     ) throws {
@@ -273,7 +273,7 @@ final class Stage2PointTests: XCTestCase {
         }
     }
 
-    private func verifySmallMultiplesGroupLaws<P: Secp384k1Profile>(_ profileType: P.Type) throws {
+    private func verifySmallMultiplesGroupLaws<P: Secp384k1Profile>(_: P.Type) throws {
         let g = AffinePoint<P>.generator
         let zFactorA = FieldElement<P>(7)
         let zFactorB = FieldElement<P>(11).negated()
@@ -331,7 +331,7 @@ final class Stage2PointTests: XCTestCase {
         XCTAssertEqual(p3.adding(p5).adding(pMinus7), table[1])
     }
 
-    private func verifyOrderNAndCofactor1<P: Secp384k1InternalProfile>(_ profileType: P.Type) throws {
+    private func verifyOrderNAndCofactor1<P: Secp384k1InternalProfile>(_: P.Type) throws {
         // Construct n - 1 canonically by negating 1 mod n.
         let nMinusOne = Scalar<P>.one.negated()
         let g = AffinePoint<P>.generator
@@ -415,7 +415,7 @@ final class Stage2PointTests: XCTestCase {
 
     func testInvalidCurveBMMRejectionAndCrossProfileIsolation() throws {
         // 1. (0, 0) and small-order off-curve points must be rejected on BOTH curves (Biehl-Meyer-Muller invariant).
-        func assertOffCurveRejected<P: Secp384k1Profile>(_ profileType: P.Type) {
+        func assertOffCurveRejected<P: Secp384k1Profile>(_: P.Type) {
             let invalidPairs: [(FieldElement<P>, FieldElement<P>)] = [
                 (.zero, .zero),  // singular / uninitialized trap
                 (.zero, .one),  // order-3 point on y^2 = x^3 + 1
@@ -554,7 +554,7 @@ final class Stage2PointTests: XCTestCase {
     }
 
     func testDeterministicScalarMultiplicationAlgebraicLaws() throws {
-        func verifyScalarLaws<P: Secp384k1Profile>(_ profileType: P.Type, seed: UInt64) throws {
+        func verifyScalarLaws<P: Secp384k1Profile>(_: P.Type, seed: UInt64) throws {
             var state = seed
             func nextScalar() throws -> Scalar<P> {
                 var bytes = [UInt8](repeating: 0, count: CurveSpec.scalarByteCount)

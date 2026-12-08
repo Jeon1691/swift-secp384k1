@@ -9,7 +9,7 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd -P)"
 OS_NAME="$(uname -s)"
 FORBIDDEN_PATTERN='Foundation|libFoundation|CryptoKit|CommonCrypto|Security\.framework'
 
-if [ "$OS_NAME" = "Darwin" ]; then
+if [[ "$OS_NAME" == "Darwin" ]]; then
   WORK_DIR="$(mktemp -d)"
   trap 'rm -rf "$WORK_DIR"' EXIT
   SDK_PATH="$(xcrun --show-sdk-path)"
@@ -51,7 +51,7 @@ if [ "$OS_NAME" = "Darwin" ]; then
       --package-path "$ROOT_DIR/Examples/SwiftSecp384k1Consumer" \
       --scratch-path "$SPM_SCRATCH" >/dev/null
     SPM_BIN="$SPM_SCRATCH/release/SwiftSecp384k1Consumer"
-    if [ ! -f "$SPM_BIN" ]; then
+    if [[ ! -f "$SPM_BIN" ]]; then
       echo "ERROR: Native SwiftPM consumer binary not found at $SPM_BIN" >&2
       exit 1
     fi
@@ -68,15 +68,20 @@ if [ "$OS_NAME" = "Darwin" ]; then
   fi
 else
   BIN="${1:-$ROOT_DIR/Examples/SwiftSecp384k1Consumer/.build/release/SwiftSecp384k1Consumer}"
-  if [ ! -f "$BIN" ]; then
+  if [[ "$BIN" == -* ]]; then
+    echo "ERROR: Refusing option-like binary path: $BIN" >&2
+    exit 1
+  fi
+  if [[ ! -f "$BIN" ]]; then
     echo "ERROR: Consumer binary not found at $BIN" >&2
     exit 1
   fi
-  LINK_OUT="$(ldd "$BIN")"
+  RESOLVED_BIN="$(cd "$(dirname "$BIN")" && pwd -P)/$(basename "$BIN")"
+  LINK_OUT="$(ldd -- "$RESOLVED_BIN")"
   echo "$LINK_OUT"
   if printf '%s\n' "$LINK_OUT" | grep -Eq "$FORBIDDEN_PATTERN"; then
-    echo "ERROR: Forbidden dynamic library linked on Linux ($BIN)." >&2
+    echo "ERROR: Forbidden dynamic library linked on Linux ($RESOLVED_BIN)." >&2
     exit 1
   fi
-  echo "Verified zero Foundation/crypto dynamic library linkage on Linux ($BIN)."
+  echo "Verified zero Foundation/crypto dynamic library linkage on Linux ($RESOLVED_BIN)."
 fi

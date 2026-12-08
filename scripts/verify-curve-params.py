@@ -84,6 +84,17 @@ def require(condition: bool, message: str) -> None:
         raise SystemExit(1)
 
 
+def _miller_rabin_witness(base: int, d: int, s: int, value: int) -> bool:
+    x = pow(base, d, value)
+    if x == 1 or x == value - 1:
+        return True
+    for _ in range(s - 1):
+        x = (x * x) % value
+        if x == value - 1:
+            return True
+    return False
+
+
 def is_probable_prime(value: int, rounds: int = 40) -> bool:
     """Deterministic small-prime trial division plus seeded 40-round Miller-Rabin check."""
     if value < 2:
@@ -102,21 +113,8 @@ def is_probable_prime(value: int, rounds: int = 40) -> bool:
         s += 1
 
     rng = random.Random(0x384C0FFEE)
-    bases = list(small_primes[:12])
-    while len(bases) < rounds:
-        bases.append(rng.randrange(2, value - 2))
-
-    for base in bases:
-        x = pow(base, d, value)
-        if x == 1 or x == value - 1:
-            continue
-        for _ in range(s - 1):
-            x = (x * x) % value
-            if x == value - 1:
-                break
-        else:
-            return False
-    return True
+    bases = list(small_primes[:12]) + [rng.randrange(2, value - 2) for _ in range(rounds - 12)]
+    return all(_miller_rabin_witness(base, d, s, value) for base in bases)
 
 
 def ec_add(pt1: tuple[int, int] | None, pt2: tuple[int, int] | None, p: int) -> tuple[int, int] | None:

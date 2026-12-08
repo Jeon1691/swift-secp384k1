@@ -404,7 +404,7 @@ def build_schnorr_vectors(name: str, cfg: dict, other_cfg: dict) -> dict:
     }
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Generate or verify Stage 3 SHA-384 & Schnorr test vectors.")
     parser.add_argument("--check", action="store_true", help="Verify committed fixtures and manifest without writing.")
     args = parser.parse_args(argv)
@@ -459,11 +459,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if check_mode:
         print("Verified Stage 3 fixtures match scripts/generate-stage3-vectors.py byte-for-byte.")
-        return 0
+        return
 
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()

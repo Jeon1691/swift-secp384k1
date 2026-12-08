@@ -30,6 +30,7 @@ struct SHA384: Sendable {
     private var bufferCount = 0
     private var totalBytesLow: UInt64 = 0
     private var totalBytesHigh: UInt64 = 0
+    private let wipeWorkingState: Bool
 
     // FIPS 180-4 Section 4.2.3 SHA-384 / SHA-512 round constants K[0..<80].
     private static let roundConstants: [UInt64] = [
@@ -55,14 +56,17 @@ struct SHA384: Sendable {
         0x4cc5_d4be_cb3e_42b6, 0x597f_299c_fc65_7e2a, 0x5fcb_6fab_3ad6_faec, 0x6c44_198c_4a47_5817,
     ]
 
-    init() {}
+    init(wipeWorkingState: Bool = false) {
+        self.wipeWorkingState = wipeWorkingState
+    }
 
     /// Initializes SHA-384 with a precomputed 96-byte BIP-340-style prefix (`SHA384(tag) || SHA384(tag)`).
     ///
     /// Because `96 < 128`, the prefix sits directly in `buffer[0..<96]` with `byteCount = 96`
     /// and requires zero block compressions at initialization.
-    init(preloadedPrefix96 prefix96: [UInt8]) {
+    init(preloadedPrefix96 prefix96: [UInt8], wipeWorkingState: Bool = false) {
         precondition(prefix96.count == CurveSpec.taggedHashPrefixByteCount)
+        self.wipeWorkingState = wipeWorkingState
         for index in 0..<CurveSpec.taggedHashPrefixByteCount {
             buffer[index] = prefix96[index]
         }
@@ -129,6 +133,41 @@ struct SHA384: Sendable {
     func finalize() -> [UInt8] {
         var snapshot = self
         return snapshot.finalizeInPlace()
+    }
+
+    /// Finalizes the digest in place and explicitly wipes all hash chaining state and buffered bytes.
+    ///
+    /// Used by Stage 5 constant-time signing (`aux` and `nonce` tagged hashes) so secret key material
+    /// hashed into the SHA-384 state is not left in memory. Leaves the hasher in an all-zero terminal
+    /// state (not reinitialized to SHA-384 IVs); do not reuse the instance after calling this method.
+    mutating func finalizeAndWipe() -> [UInt8] {
+        let digest = finalizeInPlace()
+        wipe()
+        return digest
+    }
+
+    /// Explicitly zeroes all SHA-384 chaining variables, counters, and internal block buffer in place.
+    ///
+    /// Leaves the instance in an all-zero terminal state; do not call `update` or `finalize` afterward.
+    mutating func wipe() {
+        CTZeroizer.zeroize(&h0)
+        CTZeroizer.zeroize(&h1)
+        CTZeroizer.zeroize(&h2)
+        CTZeroizer.zeroize(&h3)
+        CTZeroizer.zeroize(&h4)
+        CTZeroizer.zeroize(&h5)
+        CTZeroizer.zeroize(&h6)
+        CTZeroizer.zeroize(&h7)
+        CTZeroizer.zeroize(&buffer)
+        CTZeroizer.zeroize(&bufferCount)
+        CTZeroizer.zeroize(&totalBytesLow)
+        CTZeroizer.zeroize(&totalBytesHigh)
+    }
+
+    /// Returns `true` iff every chaining register, counter, and byte of the internal block buffer is zero.
+    var isZeroedState: Bool {
+        let regs = h0 | h1 | h2 | h3 | h4 | h5 | h6 | h7 | totalBytesLow | totalBytesHigh
+        return regs == 0 && bufferCount == 0 && buffer.allSatisfy { $0 == 0 }
     }
 
     private mutating func finalizeInPlace() -> [UInt8] {
@@ -264,6 +303,10 @@ struct SHA384: Sendable {
             h5 &+= f
             h6 &+= g
             h7 &+= h
+
+            if wipeWorkingState, let base = w.baseAddress {
+                CTZeroizer.zeroize(UnsafeMutableRawPointer(base), count: 16 * MemoryLayout<UInt64>.stride)
+            }
         }
     }
 

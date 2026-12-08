@@ -34,6 +34,8 @@ jobs:
         run: python3 -O scripts/verify-curve-params.py
       - name: Verify vector manifest SHA-256 digests and orphan files
         run: python3 scripts/check-vectors.py
+      - name: Audit Release ARM64 Stage 5 constant-time disassembly
+        run: ./scripts/check-ct-disassembly.sh
       - name: Build and test in Swift 6 language mode
         run: |
           swift build --only-use-versions-from-resolved-file --target SwiftSecp384k1 \

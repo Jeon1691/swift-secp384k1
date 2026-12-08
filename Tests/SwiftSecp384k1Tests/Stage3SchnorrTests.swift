@@ -84,7 +84,7 @@ final class Stage3SchnorrTests: XCTestCase {
         func index(after i: Int) -> Int { storage.index(after: i) }
         subscript(position: Int) -> UInt8 { storage[position] }
 
-        func withContiguousStorageIfAvailable<R>(_ body: (UnsafeBufferPointer<UInt8>) throws -> R) rethrows -> R? {
+        func withContiguousStorageIfAvailable<R>(_: (UnsafeBufferPointer<UInt8>) throws -> R) rethrows -> R? {
             XCTFail("Unexpected withContiguousStorageIfAvailable call on generic Collection")
             return nil
         }
@@ -113,7 +113,7 @@ final class Stage3SchnorrTests: XCTestCase {
         return bytes
     }
 
-    private static func loadFixture<T: Decodable>(_ type: T.Type, named resourceName: String) throws -> T {
+    private static func loadFixture<T: Decodable>(_: T.Type, named resourceName: String) throws -> T {
         guard
             let url = Bundle.module.url(
                 forResource: resourceName,
@@ -227,7 +227,7 @@ final class Stage3SchnorrTests: XCTestCase {
     }
 
     private func verifyProfileSchnorrVectors<P: Secp384k1InternalProfile>(
-        _ profileType: P.Type,
+        _: P.Type,
         resourceName: String,
         expectedProfile: String
     ) throws {
@@ -393,7 +393,7 @@ final class Stage3SchnorrTests: XCTestCase {
     }
 
     func testChallengeDigestReductionBoundariesDirectly() {
-        func verifyDigestReduction<P: Secp384k1InternalProfile>(_ profileType: P.Type) {
+        func verifyDigestReduction<P: Secp384k1InternalProfile>(_: P.Type) {
             let nBytes = P.groupOrderBytes
             var nMinus1 = nBytes
             nMinus1[47] &-= 1
@@ -426,7 +426,7 @@ final class Stage3SchnorrTests: XCTestCase {
     }
 
     func testShamirEdgeCasesZeroScalarsAndGeneratorMatches() throws {
-        func verifyShamirEdges<P: Secp384k1Profile>(_ profileType: P.Type) throws {
+        func verifyShamirEdges<P: Secp384k1Profile>(_: P.Type) throws {
             let gen = AffinePoint<P>.generator
             let negGen = gen.negated()
             let sFive = Scalar<P>(5)

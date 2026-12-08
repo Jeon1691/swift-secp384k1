@@ -431,57 +431,80 @@ extension JacobianPoint {
                     return .infinity
                 }
 
-                return gRawTable.withUnsafeBufferPointer { gBuf in
-                    phiGRawTable.withUnsafeBufferPointer { phiGBuf in
-                        var acc = Self.infinity
-                        for bitIndex in stride(from: topLen - 1, through: 0, by: -1) {
-                            if !acc.isInfinity {
-                                acc = acc.doubled()
-                            }
-                            if bitIndex < lenS1 {
-                                let d = nafS1[bitIndex]
-                                if d > 0 {
-                                    let idx = (Int(d) - 1) >> 1
-                                    acc = acc.adding(gBuf[idx].affine(as: Profile.self))
-                                } else if d < 0 {
-                                    let idx = (-Int(d) - 1) >> 1
-                                    acc = acc.adding(gBuf[idx].affine(as: Profile.self).negated())
-                                }
-                            }
-                            if bitIndex < lenS2 {
-                                let d = nafS2[bitIndex]
-                                if d > 0 {
-                                    let idx = (Int(d) - 1) >> 1
-                                    acc = acc.adding(phiGBuf[idx].affine(as: Profile.self))
-                                } else if d < 0 {
-                                    let idx = (-Int(d) - 1) >> 1
-                                    acc = acc.adding(phiGBuf[idx].affine(as: Profile.self).negated())
-                                }
-                            }
-                            if bitIndex < lenU1 {
-                                let d = nafU1[bitIndex]
-                                if d > 0 {
-                                    let idx = (Int(d) - 1) >> 1
-                                    acc = acc.adding(pTable[idx])
-                                } else if d < 0 {
-                                    let idx = (-Int(d) - 1) >> 1
-                                    acc = acc.adding(pTable[idx].negated())
-                                }
-                            }
-                            if bitIndex < lenU2 {
-                                let d = nafU2[bitIndex]
-                                if d > 0 {
-                                    let idx = (Int(d) - 1) >> 1
-                                    acc = acc.adding(phiPTable[idx])
-                                } else if d < 0 {
-                                    let idx = (-Int(d) - 1) >> 1
-                                    acc = acc.adding(phiPTable[idx].negated())
-                                }
-                            }
+                return Self.evaluateGLVStraussLoop(
+                    topLen: topLen,
+                    genTables: (gRawTable, phiGRawTable),
+                    pointTables: (pTable, phiPTable),
+                    nafs: ((nafS1, lenS1), (nafS2, lenS2), (nafU1, lenU1), (nafU2, lenU2))
+                )
+            }
+        }
+    }
+
+    @inline(__always)
+    private static func evaluateGLVStraussLoop(
+        topLen: Int,
+        genTables: (g: [RawAffinePoint], phiG: [RawAffinePoint]),
+        pointTables: (
+            p: UnsafeMutableBufferPointer<AffinePoint<Profile>>,
+            phiP: UnsafeMutableBufferPointer<AffinePoint<Profile>>
+        ),
+        nafs: (
+            s1: (UnsafeMutableBufferPointer<Int8>, Int),
+            s2: (UnsafeMutableBufferPointer<Int8>, Int),
+            u1: (UnsafeMutableBufferPointer<Int8>, Int),
+            u2: (UnsafeMutableBufferPointer<Int8>, Int)
+        )
+    ) -> Self {
+        genTables.g.withUnsafeBufferPointer { gBuf in
+            genTables.phiG.withUnsafeBufferPointer { phiGBuf in
+                var acc = Self.infinity
+                for bitIndex in stride(from: topLen - 1, through: 0, by: -1) {
+                    if !acc.isInfinity {
+                        acc = acc.doubled()
+                    }
+                    if bitIndex < nafs.s1.1 {
+                        let d = nafs.s1.0[bitIndex]
+                        if d > 0 {
+                            let idx = (Int(d) - 1) >> 1
+                            acc = acc.adding(gBuf[idx].affine(as: Profile.self))
+                        } else if d < 0 {
+                            let idx = (-Int(d) - 1) >> 1
+                            acc = acc.adding(gBuf[idx].affine(as: Profile.self).negated())
                         }
-                        return acc
+                    }
+                    if bitIndex < nafs.s2.1 {
+                        let d = nafs.s2.0[bitIndex]
+                        if d > 0 {
+                            let idx = (Int(d) - 1) >> 1
+                            acc = acc.adding(phiGBuf[idx].affine(as: Profile.self))
+                        } else if d < 0 {
+                            let idx = (-Int(d) - 1) >> 1
+                            acc = acc.adding(phiGBuf[idx].affine(as: Profile.self).negated())
+                        }
+                    }
+                    if bitIndex < nafs.u1.1 {
+                        let d = nafs.u1.0[bitIndex]
+                        if d > 0 {
+                            let idx = (Int(d) - 1) >> 1
+                            acc = acc.adding(pointTables.p[idx])
+                        } else if d < 0 {
+                            let idx = (-Int(d) - 1) >> 1
+                            acc = acc.adding(pointTables.p[idx].negated())
+                        }
+                    }
+                    if bitIndex < nafs.u2.1 {
+                        let d = nafs.u2.0[bitIndex]
+                        if d > 0 {
+                            let idx = (Int(d) - 1) >> 1
+                            acc = acc.adding(pointTables.phiP[idx])
+                        } else if d < 0 {
+                            let idx = (-Int(d) - 1) >> 1
+                            acc = acc.adding(pointTables.phiP[idx].negated())
+                        }
                     }
                 }
+                return acc
             }
         }
     }
