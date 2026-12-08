@@ -190,10 +190,18 @@ public enum ECDH<Profile: Secp384k1Profile>: Sendable {
                 CTZeroizer.zeroize(&xBytes)
                 CTZeroizer.zeroize(&yBytes)
             }
-            return try xBytes.withUnsafeBufferPointer { xBuf in
-                try yBytes.withUnsafeBufferPointer { yBuf in
-                    try hash(xBuf, yBuf)
-                }
+            return try invokeHashWithCoordinates(xBytes: xBytes, yBytes: yBytes, hash: hash)
+        }
+    }
+
+    private static func invokeHashWithCoordinates<Output>(
+        xBytes: [UInt8],
+        yBytes: [UInt8],
+        hash: (_ xBytes: UnsafeBufferPointer<UInt8>, _ yBytes: UnsafeBufferPointer<UInt8>) throws -> Output
+    ) rethrows -> Output {
+        try xBytes.withUnsafeBufferPointer { xBuf in
+            try yBytes.withUnsafeBufferPointer { yBuf in
+                try hash(xBuf, yBuf)
             }
         }
     }

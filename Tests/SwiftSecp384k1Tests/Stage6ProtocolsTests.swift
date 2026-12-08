@@ -45,9 +45,13 @@ final class Stage6ProtocolsTests: XCTestCase {
     }
 
     private func makeRand48(seed: UInt8) -> [UInt8] {
-        (0..<CurveSpec.fieldByteCount).map { idx in
-            UInt8((idx * 17 + Int(seed) * 29 + 1) & 0xff)
+        var out = [UInt8](repeating: 0, count: CurveSpec.fieldByteCount)
+        let seedInt = Int(seed)
+        for idx in 0..<CurveSpec.fieldByteCount {
+            let mixed = idx * 17 + seedInt * 29 + 1
+            out[idx] = UInt8(truncatingIfNeeded: mixed)
         }
+        return out
     }
 
     // MARK: - PublicKey Tests

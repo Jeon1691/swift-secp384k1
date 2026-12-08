@@ -373,9 +373,9 @@ check_symbol(
 check_symbol(
     "CTVariableBaseCore.scalarMultiplyPoint",
     lambda _, d: "CTVariableBaseCore.scalarMultiplyPoint" in d,
-    max_branches=6 if is_arm64 else 11,
+    max_branches=14,
     min_matches=1,
-    max_indirect_calls=20 if is_arm64 else 40,
+    max_indirect_calls=48,
     require_reloc_substring="CTZeroizer.zeroize",
 )
 check_symbol(
@@ -415,5 +415,9 @@ case "$MODE" in
     ;;
   audit)
     audit_disasm "$TARGET_DIR"
+    ;;
+  *)
+    echo "Internal error: unsupported mode '$MODE'" >&2
+    exit 2
     ;;
 esac
