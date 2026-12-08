@@ -4,15 +4,19 @@ All notable changes to `SwiftSecp384k1` are documented in this file.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-08
+
 ### Added
 - Stage 5 dedicated constant-time (CT) experimental BIP-340-style 384-bit
   Schnorr signing layer ([ADR-002](docs/adr/ADR-002-constant-time-signing-layer.md),
   hardened after dual read-only peer review by Claude & Codex):
-  - Strictly isolated CT primitives (`CTArithmetic.swift`): `@_optimize(none)
-    @inline(never)` `CTMask.barrier` and `CTZeroizer`, shared pure bitwise
-    `LimbArithmetic` (`0/0` LLVM carry/borrow branches), branch-free
-    `CTFieldElement<Profile>` with CT Fermat inversion, and branch-free
-    `CTScalar<Profile>` with `CTSigningCore.finalizeScalar{Roasbeef,Callebtc}`
+  - Strictly isolated CT primitives (`CTArithmetic.swift` & `LimbArithmetic.swift`):
+    `@_optimize(none) @inline(never)` `CTMask.barrier` and raw-`storeBytes`
+    `CTZeroizer` (with `_isPOD` check), zero-cost `LimbCarryKernel`
+    (`FastLimbCarryKernel` for Stage 4 public verification + pure bitwise
+    `CTLimbCarryKernel` with `0/0` LLVM carry/borrow branches for Stage 5 CT),
+    branch-free `CTFieldElement<Profile>` with CT Fermat inversion, and
+    branch-free `CTScalar<Profile>` with `CTSigningCore.finalizeScalar{Roasbeef,Callebtc}`
   - Exception-free complete projective curve arithmetic (`CTPoint.swift`):
     Renes–Costello–Batina (2015) `Algorithm 7` (complete addition) and
     `Algorithm 9` (complete doubling) for `a = 0`, plus 4×16 strided comb
@@ -40,14 +44,16 @@ All notable changes to `SwiftSecp384k1` are documented in this file.
     `97.63%` line coverage)
 
 ### Changed
-- Remediated all 46 open SonarCloud findings across GitHub Actions, Python,
-  Swift, and shell scripts (pinned `--only-use-versions-from-resolved-file` on
-  Consumer SwiftPM commands, hardened `check-no-deps.py` binary path resolution
-  and `ldd --` option-injection guard, reduced cognitive complexity `<= 15` in
-  Python tooling, refactored `accumulateRow` and `evaluateGLVStraussLoop`,
-  removed unused test parameters, modernized shell `[[ ... ]]` and `local`
-  parameter bindings, and documented immutable provenance URIs in
-  `sonar-project.properties`).
+- Remediated SonarCloud vulnerabilities, code smells, and duplication to achieve
+  a **Green Quality Gate** (`A/A/A` ratings, `0` bugs, `0` vulnerabilities, `0`
+  security hotspots, `1.7%` new-code duplication, `43 → 2` code smells): pinned
+  `--only-use-versions-from-resolved-file` on Consumer SwiftPM commands,
+  hardened `check-no-deps.py` & `check-linkage.sh` binary path resolution and
+  `ldd --` option-injection guard, deduplicated 6-limb arithmetic via
+  `LimbCarryKernel`, reduced cognitive complexity `<= 15` across all Python
+  tooling, refactored `accumulateRow` and `evaluateGLVStraussLoop`, removed
+  unused test parameters, modernized shell `[[ ... ]]` and `local` bindings,
+  and added `.sonarcloud.properties` alongside `sonar-project.properties`.
 
 ## [0.1.0] - 2026-12-07
 

@@ -14,7 +14,7 @@ isolation** across both public `secp384k1` definitions.
 >   e.g. `x = 4` lifts on both curves).
 > - Like every elliptic curve, `secp384k1` is **not post-quantum** (vulnerable
 >   to Shor's algorithm).
-> - `v0.1.0` shipped verification-only; `main` adds an **experimental** Stage 5
+> - `v0.1.0` shipped verification-only; `v0.2.0` adds an **experimental** Stage 5
 >   constant-time signing layer (`SecretKey<Profile>`, `Schnorr<Profile>.sign`,
 >   audited via Release WMO disassembly and `dudect` Welch's `t`-test; see
 >   [ADR-002](docs/adr/ADR-002-constant-time-signing-layer.md) and

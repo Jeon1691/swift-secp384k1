@@ -83,34 +83,37 @@ dual-profile `secp384k1` curve and Schnorr verifier pinned in
   3-way Go/MIT-C/Swift cross-validation, and dual Claude & Codex security
   reviews.
 
-## Stage 5 — Dedicated Constant-Time Signing Layer (Completed on `main`)
+## Stage 5 — Dedicated Constant-Time Signing Layer (Completed in `v0.2.0`)
 
 - Designed and documented [ADR-002](docs/adr/ADR-002-constant-time-signing-layer.md)
   introducing a strictly isolated constant-time (CT) arithmetic and signing
   layer (`CTArithmetic.swift`, `CTPoint.swift`, `SecretKey.swift`,
   `SchnorrSign.swift`) without touching Stage 4 public verification fast paths.
 - Implemented `@_optimize(none) @inline(never)` `CTMask.barrier` and
-  `CTZeroizer`, pure bitwise `LimbArithmetic` (zero `Bool` carry/borrow
-  branches), branch-free `CTFieldElement` (CT Fermat inversion) and `CTScalar`
-  (zero-branch `CTSigningCore.finalizeScalar*`), Renes–Costello–Batina (2015)
-  complete projective `a = 0` formulas (`Algorithm 7` / `Algorithm 9`), 4×16
-  strided comb full-table linear scans (`92` doublings + `96` additions),
-  `SHA384.finalizeAndWipe()`, `SecretKey<Profile>` (automatic `CTZeroizer`
-  `Storage.deinit` wiping, CT `==`, redacted descriptions, non-`Hashable`), and
+  `CTZeroizer`, zero-cost `LimbCarryKernel` (`CTLimbCarryKernel` with zero
+  `Bool` carry/borrow branches), branch-free `CTFieldElement` (CT Fermat
+  inversion) and `CTScalar` (zero-branch `CTSigningCore.finalizeScalar*`),
+  Renes–Costello–Batina (2015) complete projective `a = 0` formulas
+  (`Algorithm 7` / `Algorithm 9`), 4×16 strided comb full-table linear scans
+  (`92` doublings + `96` additions), `SHA384.finalizeAndWipe()`,
+  `SecretKey<Profile>` (automatic `CTZeroizer` `Storage.deinit` wiping, CT `==`,
+  redacted descriptions, empty `CustomReflectable` mirror, non-`Hashable`), and
   `Schnorr<Profile>.sign` / `signDeterministic` / `sign(_:with:auxiliaryRandomness:)`
-  with post-sign fault-injection verification.
+  with single-pass message snapshotting and wire-reparse fault-injection verification.
 - Verified with:
-  - **Release WMO ARM64 disassembly gate (`scripts/check-ct-disassembly.sh`)**:
-    `0/0` conditional branches across all specialized CT arithmetic, RCB point,
-    and scalar finalization kernels + preserved `CTZeroizer` calls in
-    `SecretKey.Storage.deinit`
+  - **Release WMO ARM64 disassembly + relocation gate (`scripts/check-ct-disassembly.sh`)**:
+    `0` unspecialized generic CT kernels, `0/0` conditional branches & `0`
+    indirect jump tables across all specialized CT arithmetic, RCB point, and
+    scalar finalization kernels + verified `CTZeroizer.zeroize` relocation
+    targets in `SecretKey.Storage.deinit`, `SHA384.wipe`, and `SHA384.compressBlock`
   - **Release `dudect` Welch's `t`-test (`Benchmarks/CTTimingAudit`)**: `10/10`
-    checks pass (`|t| < 2.0`, threshold `4.5`) across both profiles
+    checks pass (`|t_raw|, |t_p99|, |t_p95| < 1.6`, threshold `4.5`) across both profiles
   - **3-way bit-for-bit upstream sign + verify parity**: `5/5` tuples against
     Go `Roasbeef@b6cb651` and `5/5` tuples against MIT C `callebtc@5ec1579`
   - **`41/41` tests & `97.63%` line coverage** across macOS Swift 6.4, iOS
     Simulator, Linux Swift 5.9, Linux Swift 6.0, repeatable builds, ELF
-    hardening, and `libFuzzer + ASan` (hardened after dual Claude & Codex reviews)
+    hardening, `libFuzzer + ASan`, 5/5 GitHub Actions workflows, and SonarCloud
+    Quality Gate Green (`A/A/A`, `0` vulnerabilities, `1.7%` new-code duplication)
 
 ## Explicitly Out of Scope
 
