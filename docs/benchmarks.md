@@ -153,7 +153,7 @@ same-key deduplication at `n = 64`):
 
 Stage 5 introduces a strictly isolated constant-time (CT) arithmetic and signing
 layer (`CTArithmetic.swift`, `CTPoint.swift`, `SecretKey.swift`,
-`SchnorrSign.swift`) using pure bitwise `CTLimbArithmetic`, Renes–Costello–Batina
+`SchnorrSign.swift`) using pure bitwise `LimbArithmetic`, Renes–Costello–Batina
 (2015) complete `a = 0` projective formulas (`Algorithm 7` / `Algorithm 9`),
 4×16 strided comb full-table linear scans (`92` complete doublings + `96`
 complete additions), CT Fermat inversion, explicit `CTZeroizer` secret erasure,
@@ -161,18 +161,23 @@ and post-sign fault-injection self-verification.
 
 ### 4.1 Stage 5 Public API Release Benchmarks (SwiftPM `-c release`, 5 rounds)
 
+With the zero-cost `LimbCarryKernel` (`FastLimbCarryKernel` for Stage 4 public
+verification + `CTLimbCarryKernel` for Stage 5 CT signing) and `@inline(__always)`
+6-limb operations, Stage 4 single verification also improves to **`70.9–71.7 µs`**
+(`13,955–14,111 ops/s`, **4.03×–4.22×** over Stage 3 `92f14bb`):
+
 | Profile | Operation | Release Median (min–max) | Throughput |
 | --- | --- | --- | --- |
-| `RoasbeefSecp384k1` | `SecretKey.init` (CT `[d]G` + pubkey) | **`128.7 µs`** (`127.9–129.4 µs`) | `7,768 ops/s` |
-| `RoasbeefSecp384k1` | `Schnorr.signDeterministic` (CT + self-verify) | **`230.6 µs`** (`229.4–231.6 µs`) | `4,336 ops/s` |
-| `RoasbeefSecp384k1` | `Schnorr.sign` (CT hedged CSPRNG + self-verify) | **`241.1 µs`** (`239.7–242.7 µs`) | `4,148 ops/s` |
-| `CallebtcSecp384k1` | `SecretKey.init` (CT `[d]G` + pubkey) | **`127.5 µs`** (`127.0–128.7 µs`) | `7,841 ops/s` |
-| `CallebtcSecp384k1` | `Schnorr.signDeterministic` (CT + self-verify) | **`231.4 µs`** (`230.7–232.3 µs`) | `4,322 ops/s` |
-| `CallebtcSecp384k1` | `Schnorr.sign` (CT hedged CSPRNG + self-verify) | **`243.0 µs`** (`241.2–243.4 µs`) | `4,116 ops/s` |
+| `RoasbeefSecp384k1` | `SecretKey.init` (CT `[d]G` + pubkey) | **`91.9 µs`** (`91.5–93.5 µs`) | `10,886 ops/s` |
+| `RoasbeefSecp384k1` | `Schnorr.signDeterministic` (CT + self-verify) | **`169.2 µs`** (`168.0–170.8 µs`) | `5,910 ops/s` |
+| `RoasbeefSecp384k1` | `Schnorr.sign` (CT hedged CSPRNG + self-verify) | **`170.1 µs`** (`169.6–170.3 µs`) | `5,880 ops/s` |
+| `CallebtcSecp384k1` | `SecretKey.init` (CT `[d]G` + pubkey) | **`92.4 µs`** (`91.7–92.8 µs`) | `10,823 ops/s` |
+| `CallebtcSecp384k1` | `Schnorr.signDeterministic` (CT + self-verify) | **`169.1 µs`** (`168.6–170.7 µs`) | `5,913 ops/s` |
+| `CallebtcSecp384k1` | `Schnorr.sign` (CT hedged CSPRNG + self-verify) | **`171.6 µs`** (`170.5–172.2 µs`) | `5,829 ops/s` |
 
 *(Raw CT signing core `Schnorr.signRawCT` prior to the public-output fault-injection
-`verify` takes `~129.0–129.4 µs`; `CTProjectivePoint.scalarMultiplyGeneratorCT`
-takes `~108.0–108.7 µs`.)*
+`verify` takes `~94.5 µs`; `CTProjectivePoint.scalarMultiplyGeneratorCT` takes
+`~77.6–78.1 µs`.)*
 
 ### 4.2 Stage 5 Release `dudect` Welch's Two-Sample `t`-Test (`Benchmarks/CTTimingAudit`)
 
@@ -183,13 +188,13 @@ interleaved samples, threshold `|t_p95|, |t_p99| < 4.5`):
 
 | Profile | Primitive (Class 0 vs Class 1) | Samples | Mean Class 0 / Class 1 | `t_raw` | `t_p99` | `t_p95` | Result |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `RoasbeefSecp384k1` | `CTFieldElement.inverseCT` (`0`/`1` vs random, ×10) | `2 × 1,500` | `173.82 µs` / `173.88 µs` | `-1.29` | `-0.05` | `-0.52` | **PASS** |
-| `RoasbeefSecp384k1` | `CTPoint.scalarMultiplyGeneratorCT` (`1`/`n-1` vs random) | `2 × 2,000` | `108.81 µs` / `108.88 µs` | `-0.35` | `+0.37` | `-0.82` | **PASS** |
-| `RoasbeefSecp384k1` | `Schnorr.signRawCT` (fixed `sk=1` vs random `sk`) | `2 × 2,000` | `129.76 µs` / `129.87 µs` | `-1.31` | `-0.49` | `-1.20` | **PASS** |
-| `RoasbeefSecp384k1` | `SecretKey.init` (`d=1..128, n-256..n-129` vs random) | `2 × 1,500` | `126.27 µs` / `126.26 µs` | `-1.25` | `-0.75` | `+0.16` | **PASS** |
-| `RoasbeefSecp384k1` | `Schnorr.sign` full (adversarial vs random `sk`, varying `aux`) | `2 × 1,500` | `226.94 µs` / `226.92 µs` | `-0.08` | `+0.53` | `+0.13` | **PASS** |
-| `CallebtcSecp384k1` | `CTFieldElement.inverseCT` (`0`/`1` vs random, ×10) | `2 × 1,500` | `179.75 µs` / `179.76 µs` | `-0.27` | `+0.22` | `-0.05` | **PASS** |
-| `CallebtcSecp384k1` | `CTPoint.scalarMultiplyGeneratorCT` (`1`/`n-1` vs random) | `2 × 2,000` | `107.89 µs` / `107.97 µs` | `-0.13` | `-0.89` | `-1.63` | **PASS** |
-| `CallebtcSecp384k1` | `Schnorr.signRawCT` (fixed `sk=1` vs random `sk`) | `2 × 2,000` | `129.12 µs` / `129.04 µs` | `+0.55` | `+0.96` | `+1.11` | **PASS** |
-| `CallebtcSecp384k1` | `SecretKey.init` (`d=1..128, n-256..n-129` vs random) | `2 × 1,500` | `126.21 µs` / `126.21 µs` | `+1.80` | `+1.28` | `-0.02` | **PASS** |
-| `CallebtcSecp384k1` | `Schnorr.sign` full (adversarial vs random `sk`, varying `aux`) | `2 × 1,500` | `227.57 µs` / `227.91 µs` | `-1.68` | `-2.42` | `-1.85` | **PASS** |
+| `RoasbeefSecp384k1` | `CTFieldElement.inverseCT` (`0`/`1` vs random, ×10) | `2 × 1,500` | `128.42 µs` / `128.39 µs` | `-0.70` | `-0.26` | `+0.37` | **PASS** |
+| `RoasbeefSecp384k1` | `CTPoint.scalarMultiplyGeneratorCT` (`1`/`n-1` vs random) | `2 × 2,000` | `77.65 µs` / `77.66 µs` | `-1.13` | `-0.82` | `-0.32` | **PASS** |
+| `RoasbeefSecp384k1` | `Schnorr.signRawCT` (fixed `sk=1` vs random `sk`) | `2 × 2,000` | `94.59 µs` / `94.50 µs` | `+0.21` | `-0.51` | `+1.47` | **PASS** |
+| `RoasbeefSecp384k1` | `SecretKey.init` (`d=1..128, n-256..n-129` vs random) | `2 × 1,500` | `91.89 µs` / `91.86 µs` | `-0.53` | `-0.16` | `+0.40` | **PASS** |
+| `RoasbeefSecp384k1` | `Schnorr.sign` full (adversarial vs random `sk`, varying `aux`) | `2 × 1,500` | `160.05 µs` / `159.90 µs` | `-0.94` | `+0.19` | `+1.37` | **PASS** |
+| `CallebtcSecp384k1` | `CTFieldElement.inverseCT` (`0`/`1` vs random, ×10) | `2 × 1,500` | `128.68 µs` / `128.75 µs` | `-0.15` | `+0.08` | `-0.70` | **PASS** |
+| `CallebtcSecp384k1` | `CTPoint.scalarMultiplyGeneratorCT` (`1`/`n-1` vs random) | `2 × 2,000` | `78.14 µs` / `78.18 µs` | `-1.57` | `-0.82` | `-0.76` | **PASS** |
+| `CallebtcSecp384k1` | `Schnorr.signRawCT` (fixed `sk=1` vs random `sk`) | `2 × 2,000` | `94.52 µs` / `94.46 µs` | `+1.33` | `+1.42` | `+0.76` | **PASS** |
+| `CallebtcSecp384k1` | `SecretKey.init` (`d=1..128, n-256..n-129` vs random) | `2 × 1,500` | `91.88 µs` / `91.86 µs` | `+0.91` | `+0.18` | `+0.22` | **PASS** |
+| `CallebtcSecp384k1` | `Schnorr.sign` full (adversarial vs random `sk`, varying `aux`) | `2 × 1,500` | `160.39 µs` / `160.46 µs` | `+0.29` | `+0.64` | `-0.57` | **PASS** |

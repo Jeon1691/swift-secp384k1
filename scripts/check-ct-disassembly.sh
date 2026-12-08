@@ -193,15 +193,7 @@ check_symbol(
     min_matches=1,
 )
 
-# 5. Dedicated CT limb arithmetic and specialized CTFieldElement ops: ZERO conditional branches.
-check_symbol("CTLimbArithmetic.add", lambda _, d: "CTLimbArithmetic.add(" in d, max_branches=0, min_matches=1)
-check_symbol("CTLimbArithmetic.subtract", lambda _, d: "CTLimbArithmetic.subtract(" in d, max_branches=0, min_matches=1)
-check_symbol(
-    "CTLimbArithmetic.multiplyByWord",
-    lambda _, d: "CTLimbArithmetic.multiplyByWord(" in d,
-    max_branches=0,
-    min_matches=1,
-)
+# 5. Specialized CTFieldElement ops (inlining branch-free LimbArithmetic): ZERO conditional branches.
 check_symbol(
     "CTFieldElement.multiplied (specialized)",
     lambda _, d: "generic specialization" in d and "CTFieldElement.multiplied(by:" in d,

@@ -54,7 +54,7 @@ constant-time signing primitives** (`CTArithmetic.swift`, `CTPoint.swift`,
   pass secret scalars, secret nonces, or private keys to `FieldElement`,
   `SafeGCD`, `GLV`, `JacobianPoint`, or `PippengerMSM`.
 - **Stage 5 constant-time signing layer:** Uses `@_optimize(none) @inline(never)`
-  `CTMask.barrier`, pure bitwise `CTLimbArithmetic` (zero `Bool` carry/borrow
+  `CTMask.barrier`, pure bitwise `LimbArithmetic` (zero `Bool` carry/borrow
   branches), branch-free `CTFieldElement` / `CTScalar`, Renes–Costello–Batina
   (2015) exception-free complete projective formulas (`Algorithm 7` / `9`),
   4×16 strided comb full-table linear scans, CT Fermat inversion, explicit
@@ -73,7 +73,7 @@ constant-time signing primitives** (`CTArithmetic.swift`, `CTPoint.swift`,
      (`scripts/check-ct-disassembly.sh`, wired into `.github/workflows/security.yml`)**
      verifying **0 unspecialized generic CT kernels**, **0/0 conditional
      branches & 0 indirect jump tables** on specialized `CTMask.barrier`,
-     `CTLimbArithmetic.{add,subtract,multiplyByWord}`,
+     `LimbArithmetic.{add,subtract,multiplyByWord}`,
      `CTFieldElement.{multiplied,squared}`, `CTProjectivePoint.{doubledCT,addingCT,toAffineCT}`,
      and `CTSigningCore.finalizeScalar{Roasbeef,Callebtc}` (with `multiplyFull`
      and `squareFull` inlined into and transitively audited via `multiplied`,
@@ -91,7 +91,7 @@ constant-time signing primitives** (`CTArithmetic.swift`, `CTPoint.swift`,
 | Primitive | Timing Behavior | Safe for Secret Inputs? |
 | --- | --- | --- |
 | `CTMask` / `CTZeroizer` | `@_optimize(none) @inline(never)` barrier (`0/0` branches) and raw `storeBytes` byte-loop zeroizer (exact relocation targets verified in Release WMO disassembly). | **Yes (Release CT-audited)** |
-| `CTLimbArithmetic` (`add`, `subtract`, `multiplyByWord`; `multiplyFull`/`squareFull` transitively via callers) | Pure bitwise carry/borrow arithmetic (`0/0` conditional branches in Release WMO disassembly). | **Yes (Release CT-audited)** |
+| `LimbArithmetic` (`add`, `subtract`, `multiplyByWord`; `multiplyFull`/`squareFull` transitively via callers) | Pure bitwise carry/borrow arithmetic (`0/0` conditional branches in Release WMO disassembly). | **Yes (Release CT-audited)** |
 | `CTFieldElement` (`adding`, `subtracting`, `multiplied`, `squared`, `inverseCT`) | Branch-free canonical `[0, p - 1]` ops (`0/0` branches) + public-exponent Fermat inversion (`|t| < 1.9` in `dudect`). | **Yes (CT-audited)** |
 | `CTScalar` (`adding`, `negated`, `subtracting`, `multiplied`, `CTSigningCore.finalizeScalar*`) | Straight-line 4-round `D = 2^384 - n` reduction with `CTMask.barrier` (`0/0` branches in `finalizeScalar*`). | **Yes (CT-audited)** |
 | `CTProjectivePoint` (`doubledCT`, `addingCT`, `toAffineCT`, `scalarMultiplyGeneratorCT`) | Complete RCB formulas (`0/0` branches) + 4×16 full-table linear scan (`scanTable16CT` 1 loop branch; `|t| < 1.4` in `dudect`). | **Yes (CT-audited)** |

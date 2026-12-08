@@ -87,7 +87,7 @@ enum CTMask {
     /// Returns `~0` if `lhs < rhs` as unsigned 384-bit integers, else `0`, without branches.
     @inline(__always)
     static func limbsLessThanMask(_ lhs: UInt384Limbs, _ rhs: UInt384Limbs) -> UInt64 {
-        let (_, borrow) = CTLimbArithmetic.subtract(lhs, rhs)
+        let (_, borrow) = LimbArithmetic.subtract(lhs, rhs, using: CTLimbCarryKernel.self)
         return fromBit(borrow)
     }
 
@@ -148,230 +148,6 @@ enum CTZeroizer {
         withUnsafeMutableBytes(of: &value) { raw in
             zeroize(raw)
         }
-    }
-}
-
-/// Strictly branch-free 6×64-bit limb arithmetic for Stage 5 constant-time signing.
-///
-/// Computes carries and borrows via pure bitwise arithmetic (no `Bool` predicates or
-/// `addingReportingOverflow` / `subtractingReportingOverflow` that LLVM can convert into
-/// data-dependent `tbz`/`cbz` carry branches).
-enum CTLimbArithmetic {
-    /// Branch-free `a + b + carryIn` (`carryIn in {0, 1}`) returning `(sum, carryOut)`.
-    @inline(__always)
-    static func adc(_ a: UInt64, _ b: UInt64, _ carryIn: UInt64) -> (sum: UInt64, carryOut: UInt64) {
-        let s1 = a &+ b
-        let c1 = ((a & b) | ((a | b) & ~s1)) >> 63
-        let s2 = s1 &+ carryIn
-        let c2 = (s1 & ~s2) >> 63
-        return (s2, c1 &+ c2)
-    }
-
-    /// Branch-free `a - b - borrowIn` (`borrowIn in {0, 1}`) returning `(diff, borrowOut)`.
-    @inline(__always)
-    static func sbb(_ a: UInt64, _ b: UInt64, _ borrowIn: UInt64) -> (diff: UInt64, borrowOut: UInt64) {
-        let d1 = a &- b
-        let b1 = ((~a & b) | (~(a ^ b) & d1)) >> 63
-        let d2 = d1 &- borrowIn
-        let b2 = (~d1 & d2) >> 63
-        return (d2, b1 &+ b2)
-    }
-
-    /// Branch-free exact 128-bit `acc + a * b + carryIn` returning `(lo, hi)`.
-    @inline(__always)
-    static func mac(_ acc: UInt64, _ a: UInt64, _ b: UInt64, _ carryIn: UInt64) -> (lo: UInt64, hi: UInt64) {
-        let product = a.multipliedFullWidth(by: b)
-        let lo1 = product.low &+ acc
-        let c1 = ((product.low & acc) | ((product.low | acc) & ~lo1)) >> 63
-        let lo2 = lo1 &+ carryIn
-        let c2 = ((lo1 & carryIn) | ((lo1 | carryIn) & ~lo2)) >> 63
-        return (lo2, product.high &+ c1 &+ c2)
-    }
-
-    /// Branch-free 6-limb addition returning `(sum, carryOut)`.
-    @inline(never)
-    static func add(_ lhs: UInt384Limbs, _ rhs: UInt384Limbs) -> (sum: UInt384Limbs, carryOut: UInt64) {
-        let (r0, c0) = adc(lhs.l0, rhs.l0, 0)
-        let (r1, c1) = adc(lhs.l1, rhs.l1, c0)
-        let (r2, c2) = adc(lhs.l2, rhs.l2, c1)
-        let (r3, c3) = adc(lhs.l3, rhs.l3, c2)
-        let (r4, c4) = adc(lhs.l4, rhs.l4, c3)
-        let (r5, c5) = adc(lhs.l5, rhs.l5, c4)
-        return (UInt384Limbs(l0: r0, l1: r1, l2: r2, l3: r3, l4: r4, l5: r5), c5)
-    }
-
-    /// Branch-free 6-limb subtraction returning `(diff, borrowOut)`.
-    @inline(never)
-    static func subtract(_ lhs: UInt384Limbs, _ rhs: UInt384Limbs) -> (diff: UInt384Limbs, borrowOut: UInt64) {
-        let (r0, b0) = sbb(lhs.l0, rhs.l0, 0)
-        let (r1, b1) = sbb(lhs.l1, rhs.l1, b0)
-        let (r2, b2) = sbb(lhs.l2, rhs.l2, b1)
-        let (r3, b3) = sbb(lhs.l3, rhs.l3, b2)
-        let (r4, b4) = sbb(lhs.l4, rhs.l4, b3)
-        let (r5, b5) = sbb(lhs.l5, rhs.l5, b4)
-        return (UInt384Limbs(l0: r0, l1: r1, l2: r2, l3: r3, l4: r4, l5: r5), b5)
-    }
-
-    /// Branch-free 6-limb × 1-word multiplication.
-    @inline(never)
-    static func multiplyByWord(
-        _ lhs: UInt384Limbs,
-        _ multiplier: UInt64
-    ) -> (low: UInt384Limbs, highWord: UInt64) {
-        let (r0, c0) = mac(0, lhs.l0, multiplier, 0)
-        let (r1, c1) = mac(0, lhs.l1, multiplier, c0)
-        let (r2, c2) = mac(0, lhs.l2, multiplier, c1)
-        let (r3, c3) = mac(0, lhs.l3, multiplier, c2)
-        let (r4, c4) = mac(0, lhs.l4, multiplier, c3)
-        let (r5, c5) = mac(0, lhs.l5, multiplier, c4)
-        return (UInt384Limbs(l0: r0, l1: r1, l2: r2, l3: r3, l4: r4, l5: r5), c5)
-    }
-
-    /// Branch-free exact 768-bit product `lhs * rhs`.
-    @inline(__always)
-    static func multiplyFull(_ lhs: UInt384Limbs, _ rhs: UInt384Limbs) -> UInt768Limbs {
-        var out = UInt768Limbs.zero
-        let r0 = multiplyByWord(rhs, lhs.l0)
-        out.w0 = r0.low.l0
-        out.w1 = r0.low.l1
-        out.w2 = r0.low.l2
-        out.w3 = r0.low.l3
-        out.w4 = r0.low.l4
-        out.w5 = r0.low.l5
-        out.w6 = r0.highWord
-
-        var row = (out.w1, out.w2, out.w3, out.w4, out.w5, out.w6)
-        out.w7 = accumulateRow(factor: lhs.l1, rhs: rhs, into: &row)
-        out.w1 = row.0
-
-        row = (row.1, row.2, row.3, row.4, row.5, out.w7)
-        out.w8 = accumulateRow(factor: lhs.l2, rhs: rhs, into: &row)
-        out.w2 = row.0
-
-        row = (row.1, row.2, row.3, row.4, row.5, out.w8)
-        out.w9 = accumulateRow(factor: lhs.l3, rhs: rhs, into: &row)
-        out.w3 = row.0
-
-        row = (row.1, row.2, row.3, row.4, row.5, out.w9)
-        out.w10 = accumulateRow(factor: lhs.l4, rhs: rhs, into: &row)
-        out.w4 = row.0
-
-        row = (row.1, row.2, row.3, row.4, row.5, out.w10)
-        out.w11 = accumulateRow(factor: lhs.l5, rhs: rhs, into: &row)
-        out.w5 = row.0
-        out.w6 = row.1
-        out.w7 = row.2
-        out.w8 = row.3
-        out.w9 = row.4
-        out.w10 = row.5
-        return out
-    }
-
-    /// Branch-free exact 768-bit square `x * x` using 21 `multipliedFullWidth` operations.
-    @inline(__always)
-    static func squareFull(_ x: UInt384Limbs) -> UInt768Limbs {
-        let (t1, r0c0) = mac(0, x.l0, x.l1, 0)
-        let (t2, r0c1) = mac(0, x.l0, x.l2, r0c0)
-        var (t3, r0c2) = mac(0, x.l0, x.l3, r0c1)
-        var (t4, r0c3) = mac(0, x.l0, x.l4, r0c2)
-        var (t5, r0c4) = mac(0, x.l0, x.l5, r0c3)
-        var t6 = r0c4
-
-        let r1c0: UInt64
-        let r1c1: UInt64
-        let r1c2: UInt64
-        let r1c3: UInt64
-        (t3, r1c0) = mac(t3, x.l1, x.l2, 0)
-        (t4, r1c1) = mac(t4, x.l1, x.l3, r1c0)
-        (t5, r1c2) = mac(t5, x.l1, x.l4, r1c1)
-        (t6, r1c3) = mac(t6, x.l1, x.l5, r1c2)
-        var t7 = r1c3
-
-        let r2c0: UInt64
-        let r2c1: UInt64
-        let r2c2: UInt64
-        (t5, r2c0) = mac(t5, x.l2, x.l3, 0)
-        (t6, r2c1) = mac(t6, x.l2, x.l4, r2c0)
-        (t7, r2c2) = mac(t7, x.l2, x.l5, r2c1)
-        var t8 = r2c2
-
-        let r3c0: UInt64
-        let r3c1: UInt64
-        (t7, r3c0) = mac(t7, x.l3, x.l4, 0)
-        (t8, r3c1) = mac(t8, x.l3, x.l5, r3c0)
-        var t9 = r3c1
-
-        let t10: UInt64
-        (t9, t10) = mac(t9, x.l4, x.l5, 0)
-
-        var w1 = t1 << 1
-        var w2 = (t2 << 1) | (t1 >> 63)
-        var w3 = (t3 << 1) | (t2 >> 63)
-        var w4 = (t4 << 1) | (t3 >> 63)
-        var w5 = (t5 << 1) | (t4 >> 63)
-        var w6 = (t6 << 1) | (t5 >> 63)
-        var w7 = (t7 << 1) | (t6 >> 63)
-        var w8 = (t8 << 1) | (t7 >> 63)
-        var w9 = (t9 << 1) | (t8 >> 63)
-        var w10 = (t10 << 1) | (t9 >> 63)
-        var w11 = t10 >> 63
-
-        let d0 = x.l0.multipliedFullWidth(by: x.l0)
-        let w0 = d0.low
-        var carry: UInt64
-        (w1, carry) = adc(w1, d0.high, 0)
-
-        let d1 = x.l1.multipliedFullWidth(by: x.l1)
-        (w2, carry) = adc(w2, d1.low, carry)
-        (w3, carry) = adc(w3, d1.high, carry)
-
-        let d2 = x.l2.multipliedFullWidth(by: x.l2)
-        (w4, carry) = adc(w4, d2.low, carry)
-        (w5, carry) = adc(w5, d2.high, carry)
-
-        let d3 = x.l3.multipliedFullWidth(by: x.l3)
-        (w6, carry) = adc(w6, d3.low, carry)
-        (w7, carry) = adc(w7, d3.high, carry)
-
-        let d4 = x.l4.multipliedFullWidth(by: x.l4)
-        (w8, carry) = adc(w8, d4.low, carry)
-        (w9, carry) = adc(w9, d4.high, carry)
-
-        let d5 = x.l5.multipliedFullWidth(by: x.l5)
-        (w10, carry) = adc(w10, d5.low, carry)
-        (w11, carry) = adc(w11, d5.high, carry)
-        assert(carry == 0)
-
-        return UInt768Limbs(
-            w0: w0,
-            w1: w1,
-            w2: w2,
-            w3: w3,
-            w4: w4,
-            w5: w5,
-            w6: w6,
-            w7: w7,
-            w8: w8,
-            w9: w9,
-            w10: w10,
-            w11: w11
-        )
-    }
-
-    @inline(__always)
-    private static func accumulateRow(
-        factor: UInt64,
-        rhs: UInt384Limbs,
-        into w: inout (UInt64, UInt64, UInt64, UInt64, UInt64, UInt64)
-    ) -> UInt64 {
-        let (n0, c0) = mac(w.0, factor, rhs.l0, 0)
-        let (n1, c1) = mac(w.1, factor, rhs.l1, c0)
-        let (n2, c2) = mac(w.2, factor, rhs.l2, c1)
-        let (n3, c3) = mac(w.3, factor, rhs.l3, c2)
-        let (n4, c4) = mac(w.4, factor, rhs.l4, c3)
-        let (n5, c5) = mac(w.5, factor, rhs.l5, c4)
-        w = (n0, n1, n2, n3, n4, n5)
-        return c5
     }
 }
 
@@ -452,15 +228,15 @@ struct CTFieldElement<Profile: Secp384k1Profile>: Sendable {
     /// Constant-time `(self + other) mod p` in canonical `[0, p - 1]`.
     @inline(__always)
     func adding(_ other: Self) -> Self {
-        let (sum, carry) = CTLimbArithmetic.add(limbs, other.limbs)
+        let (sum, carry) = LimbArithmetic.add(limbs, other.limbs, using: CTLimbCarryKernel.self)
         return Self.reduceCanonicalCT(sum, carry: carry)
     }
 
     /// Constant-time `(self - other) mod p` in canonical `[0, p - 1]`.
     @inline(__always)
     func subtracting(_ other: Self) -> Self {
-        let (diff, borrow) = CTLimbArithmetic.subtract(limbs, other.limbs)
-        let (adjusted, _) = CTLimbArithmetic.subtract(diff, Self.foldConstantLimbs)
+        let (diff, borrow) = LimbArithmetic.subtract(limbs, other.limbs, using: CTLimbCarryKernel.self)
+        let (adjusted, _) = LimbArithmetic.subtract(diff, Self.foldConstantLimbs, using: CTLimbCarryKernel.self)
         let borrowMask = CTMask.fromBit(borrow)
         return Self(canonical: CTMask.selectLimbs(mask: borrowMask, adjusted, diff))
     }
@@ -474,15 +250,8 @@ struct CTFieldElement<Profile: Secp384k1Profile>: Sendable {
     /// Constant-time `(2 * self) mod p` in canonical `[0, p - 1]`.
     @inline(__always)
     func doubled() -> Self {
-        let shifted = UInt384Limbs(
-            l0: limbs.l0 << 1,
-            l1: (limbs.l1 << 1) | (limbs.l0 >> 63),
-            l2: (limbs.l2 << 1) | (limbs.l1 >> 63),
-            l3: (limbs.l3 << 1) | (limbs.l2 >> 63),
-            l4: (limbs.l4 << 1) | (limbs.l3 >> 63),
-            l5: (limbs.l5 << 1) | (limbs.l4 >> 63)
-        )
-        return Self.reduceCanonicalCT(shifted, carry: limbs.l5 >> 63)
+        let (shifted, carry) = LimbArithmetic.shiftLeftBy1(limbs)
+        return Self.reduceCanonicalCT(shifted, carry: carry)
     }
 
     /// Constant-time `(3 * self) mod p`.
@@ -494,18 +263,10 @@ struct CTFieldElement<Profile: Secp384k1Profile>: Sendable {
     /// Constant-time `(8 * self) mod p` using a single 3-bit shift + branch-free Crandall fold.
     @inline(__always)
     func multipliedBy8() -> Self {
-        let shifted = UInt384Limbs(
-            l0: limbs.l0 << 3,
-            l1: (limbs.l1 << 3) | (limbs.l0 >> 61),
-            l2: (limbs.l2 << 3) | (limbs.l1 >> 61),
-            l3: (limbs.l3 << 3) | (limbs.l2 >> 61),
-            l4: (limbs.l4 << 3) | (limbs.l3 >> 61),
-            l5: (limbs.l5 << 3) | (limbs.l4 >> 61)
-        )
-        let topBits = limbs.l5 >> 61
+        let (shifted, topBits) = LimbArithmetic.shiftLeftBy3(limbs)
         let foldConstant = Profile.arithmetic.fieldFoldConstant
         let folded = UInt384Limbs(l0: topBits &* foldConstant, l1: 0, l2: 0, l3: 0, l4: 0, l5: 0)
-        let (sum, carry) = CTLimbArithmetic.add(shifted, folded)
+        let (sum, carry) = LimbArithmetic.add(shifted, folded, using: CTLimbCarryKernel.self)
         return Self.reduceCanonicalCT(sum, carry: carry)
     }
 
@@ -514,23 +275,23 @@ struct CTFieldElement<Profile: Secp384k1Profile>: Sendable {
     func multipliedBy3B() -> Self {
         let b3 = Profile.arithmetic.b &* 3
         let foldConstant = Profile.arithmetic.fieldFoldConstant
-        let (low, highWord) = CTLimbArithmetic.multiplyByWord(limbs, b3)
+        let (low, highWord) = LimbArithmetic.multiplyByWord(limbs, b3, using: CTLimbCarryKernel.self)
         // b3 <= 30 and foldConstant < 2^28 => highWord * foldConstant < 2^33 < 2^64.
         let folded = UInt384Limbs(l0: highWord &* foldConstant, l1: 0, l2: 0, l3: 0, l4: 0, l5: 0)
-        let (sum, carry) = CTLimbArithmetic.add(low, folded)
+        let (sum, carry) = LimbArithmetic.add(low, folded, using: CTLimbCarryKernel.self)
         return Self.reduceCanonicalCT(sum, carry: carry)
     }
 
     /// Constant-time `(self * other) mod p`.
     @inline(never)
     func multiplied(by other: Self) -> Self {
-        Self.reduceWideCT(CTLimbArithmetic.multiplyFull(limbs, other.limbs))
+        Self.reduceWideCT(LimbArithmetic.multiplyFull(limbs, other.limbs, using: CTLimbCarryKernel.self))
     }
 
     /// Constant-time `(self * self) mod p` using dedicated 21-mul squaring.
     @inline(never)
     func squared() -> Self {
-        Self.reduceWideCT(CTLimbArithmetic.squareFull(limbs))
+        Self.reduceWideCT(LimbArithmetic.squareFull(limbs, using: CTLimbCarryKernel.self))
     }
 
     /// Constant-time `self^(2^count) mod p` for public `count >= 0`.
@@ -593,22 +354,22 @@ struct CTFieldElement<Profile: Secp384k1Profile>: Sendable {
     @inline(__always)
     private static func reduceWideCT(_ product: UInt768Limbs) -> Self {
         let foldConstant = Profile.arithmetic.fieldFoldConstant
-        let (r0, k0) = CTLimbArithmetic.mac(product.w0, product.w6, foldConstant, 0)
-        let (r1, k1) = CTLimbArithmetic.mac(product.w1, product.w7, foldConstant, k0)
-        let (r2, k2) = CTLimbArithmetic.mac(product.w2, product.w8, foldConstant, k1)
-        let (r3, k3) = CTLimbArithmetic.mac(product.w3, product.w9, foldConstant, k2)
-        let (r4, k4) = CTLimbArithmetic.mac(product.w4, product.w10, foldConstant, k3)
-        let (r5, k5) = CTLimbArithmetic.mac(product.w5, product.w11, foldConstant, k4)
+        let (r0, k0) = CTLimbCarryKernel.mac(product.w0, product.w6, foldConstant, 0)
+        let (r1, k1) = CTLimbCarryKernel.mac(product.w1, product.w7, foldConstant, k0)
+        let (r2, k2) = CTLimbCarryKernel.mac(product.w2, product.w8, foldConstant, k1)
+        let (r3, k3) = CTLimbCarryKernel.mac(product.w3, product.w9, foldConstant, k2)
+        let (r4, k4) = CTLimbCarryKernel.mac(product.w4, product.w10, foldConstant, k3)
+        let (r5, k5) = CTLimbCarryKernel.mac(product.w5, product.w11, foldConstant, k4)
         let folded1 = UInt384Limbs(l0: r0, l1: r1, l2: r2, l3: r3, l4: r4, l5: r5)
         let carryTerm = UInt384Limbs(l0: k5 &* foldConstant, l1: 0, l2: 0, l3: 0, l4: 0, l5: 0)
-        let (sum, carryOut) = CTLimbArithmetic.add(folded1, carryTerm)
+        let (sum, carryOut) = LimbArithmetic.add(folded1, carryTerm, using: CTLimbCarryKernel.self)
         return reduceCanonicalCT(sum, carry: carryOut)
     }
 
     /// Strictly branch-free reduction of `limbs + carry * 2^384 < 2p` into `[0, p - 1]`.
     @inline(__always)
     private static func reduceCanonicalCT(_ limbs: UInt384Limbs, carry: UInt64) -> Self {
-        let (plusC, overflow) = CTLimbArithmetic.add(limbs, foldConstantLimbs)
+        let (plusC, overflow) = LimbArithmetic.add(limbs, foldConstantLimbs, using: CTLimbCarryKernel.self)
         let shouldReduceMask = CTMask.fromNonZero(carry | overflow)
         return Self(canonical: CTMask.selectLimbs(mask: shouldReduceMask, plusC, limbs))
     }
@@ -665,14 +426,18 @@ struct CTScalar<Profile: Secp384k1Profile>: Sendable {
     /// Constant-time `(self + other) mod n`.
     @inline(__always)
     func adding(_ other: Self) -> Self {
-        let (sum, carry) = CTLimbArithmetic.add(limbs, other.limbs)
+        let (sum, carry) = LimbArithmetic.add(limbs, other.limbs, using: CTLimbCarryKernel.self)
         return Self.reduceOnceCT(sum, carry: carry)
     }
 
     /// Constant-time `(-self) mod n`.
     @inline(__always)
     func negated() -> Self {
-        let (diff, borrow) = CTLimbArithmetic.subtract(Profile.arithmetic.groupOrder, limbs)
+        let (diff, borrow) = LimbArithmetic.subtract(
+            Profile.arithmetic.groupOrder,
+            limbs,
+            using: CTLimbCarryKernel.self
+        )
         assert(borrow == 0)
         let zeroMask = isZeroMask()
         let zeroLimbs = UInt384Limbs(l0: 0, l1: 0, l2: 0, l3: 0, l4: 0, l5: 0)
@@ -688,20 +453,24 @@ struct CTScalar<Profile: Secp384k1Profile>: Sendable {
     /// Constant-time `(self * other) mod n` via straight-line 4-round complement reduction.
     @inline(__always)
     func multiplied(by other: Self) -> Self {
-        Self.reduceWideCT(CTLimbArithmetic.multiplyFull(limbs, other.limbs))
+        Self.reduceWideCT(LimbArithmetic.multiplyFull(limbs, other.limbs, using: CTLimbCarryKernel.self))
     }
 
     /// Strictly branch-free reduction of `limbs + carry * 2^384 < 2n` into `[0, n - 1]`.
     @inline(__always)
     private static func reduceOnceCT(_ limbs: UInt384Limbs, carry: UInt64) -> Self {
-        let (plusD, overflow) = CTLimbArithmetic.add(limbs, Profile.arithmetic.scalarComplement)
+        let (plusD, overflow) = LimbArithmetic.add(
+            limbs,
+            Profile.arithmetic.scalarComplement,
+            using: CTLimbCarryKernel.self
+        )
         let reduceMask = CTMask.fromNonZero(carry | overflow)
         return Self(canonical: CTMask.selectLimbs(mask: reduceMask, plusD, limbs))
     }
 
     @inline(__always)
     private static func ctAdc(_ a: UInt64, _ b: UInt64, _ carryIn: UInt64) -> (sum: UInt64, carryOut: UInt64) {
-        let (sum, carryOut) = CTLimbArithmetic.adc(a, b, carryIn)
+        let (sum, carryOut) = CTLimbCarryKernel.adc(a, b, carryIn)
         return (sum, CTMask.barrier(carryOut))
     }
 
@@ -714,10 +483,10 @@ struct CTScalar<Profile: Secp384k1Profile>: Sendable {
         x2: inout UInt64,
         x3: inout UInt64
     ) -> UInt64 {
-        let (n0, c0) = CTLimbArithmetic.mac(x0, factor, comp.l0, 0)
-        let (n1, c1) = CTLimbArithmetic.mac(x1, factor, comp.l1, c0)
-        let (n2, c2) = CTLimbArithmetic.mac(x2, factor, comp.l2, c1)
-        let (n3, c3) = CTLimbArithmetic.mac(x3, factor, comp.l3, c2)
+        let (n0, c0) = CTLimbCarryKernel.mac(x0, factor, comp.l0, 0)
+        let (n1, c1) = CTLimbCarryKernel.mac(x1, factor, comp.l1, c0)
+        let (n2, c2) = CTLimbCarryKernel.mac(x2, factor, comp.l2, c1)
+        let (n3, c3) = CTLimbCarryKernel.mac(x3, factor, comp.l3, c2)
         x0 = n0
         x1 = n1
         x2 = n2
@@ -731,10 +500,10 @@ struct CTScalar<Profile: Secp384k1Profile>: Sendable {
         multiplier: UInt64
     ) -> (sum: UInt384Limbs, carryOut: UInt64) {
         let comp = Profile.arithmetic.scalarComplement
-        let (r0, c0) = CTLimbArithmetic.mac(base.l0, multiplier, comp.l0, 0)
-        let (r1, c1) = CTLimbArithmetic.mac(base.l1, multiplier, comp.l1, c0)
-        let (r2, c2) = CTLimbArithmetic.mac(base.l2, multiplier, comp.l2, c1)
-        let (r3, c3) = CTLimbArithmetic.mac(base.l3, multiplier, comp.l3, c2)
+        let (r0, c0) = CTLimbCarryKernel.mac(base.l0, multiplier, comp.l0, 0)
+        let (r1, c1) = CTLimbCarryKernel.mac(base.l1, multiplier, comp.l1, c0)
+        let (r2, c2) = CTLimbCarryKernel.mac(base.l2, multiplier, comp.l2, c1)
+        let (r3, c3) = CTLimbCarryKernel.mac(base.l3, multiplier, comp.l3, c2)
         let (r4, c4) = ctAdc(base.l4, CTMask.barrier(c3), 0)
         let (r5, c5) = ctAdc(base.l5, 0, c4)
         return (UInt384Limbs(l0: r0, l1: r1, l2: r2, l3: r3, l4: r4, l5: r5), c5)

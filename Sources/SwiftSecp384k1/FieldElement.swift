@@ -119,30 +119,15 @@ struct FieldElement<Profile: Secp384k1Profile>: Equatable, Hashable, Sendable {
     /// Returns `(2 * self) mod p` in canonical `[0, p - 1]`.
     @inline(__always)
     func doubled() -> Self {
-        let shifted = UInt384Limbs(
-            l0: limbs.l0 << 1,
-            l1: (limbs.l1 << 1) | (limbs.l0 >> 63),
-            l2: (limbs.l2 << 1) | (limbs.l1 >> 63),
-            l3: (limbs.l3 << 1) | (limbs.l2 >> 63),
-            l4: (limbs.l4 << 1) | (limbs.l3 >> 63),
-            l5: (limbs.l5 << 1) | (limbs.l4 >> 63)
-        )
-        return Self.reduceCanonicalLessThan2P(shifted, carry: limbs.l5 >> 63)
+        let (shifted, carry) = LimbArithmetic.shiftLeftBy1(limbs)
+        return Self.reduceCanonicalLessThan2P(shifted, carry: carry)
     }
 
     /// Returns `(8 * self) mod p` in canonical `[0, p - 1]` using a single 3-bit shift + Crandall fold.
     @inline(__always)
     func multipliedBy8() -> Self {
-        let shifted = UInt384Limbs(
-            l0: limbs.l0 << 3,
-            l1: (limbs.l1 << 3) | (limbs.l0 >> 61),
-            l2: (limbs.l2 << 3) | (limbs.l1 >> 61),
-            l3: (limbs.l3 << 3) | (limbs.l2 >> 61),
-            l4: (limbs.l4 << 3) | (limbs.l3 >> 61),
-            l5: (limbs.l5 << 3) | (limbs.l4 >> 61)
-        )
+        let (shifted, topBits) = LimbArithmetic.shiftLeftBy3(limbs)
         // topBits <= 7 and foldConstant < 2^28 => folded < 2^31, shifted + folded < 2^384 + 2^31 < 2p.
-        let topBits = limbs.l5 >> 61
         let foldConstant = Profile.arithmetic.fieldFoldConstant
         let folded = UInt384Limbs(l0: topBits &* foldConstant, l1: 0, l2: 0, l3: 0, l4: 0, l5: 0)
         let (sum, carry) = LimbArithmetic.add(shifted, folded)

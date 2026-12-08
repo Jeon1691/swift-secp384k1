@@ -90,7 +90,7 @@ dual-profile `secp384k1` curve and Schnorr verifier pinned in
   layer (`CTArithmetic.swift`, `CTPoint.swift`, `SecretKey.swift`,
   `SchnorrSign.swift`) without touching Stage 4 public verification fast paths.
 - Implemented `@_optimize(none) @inline(never)` `CTMask.barrier` and
-  `CTZeroizer`, pure bitwise `CTLimbArithmetic` (zero `Bool` carry/borrow
+  `CTZeroizer`, pure bitwise `LimbArithmetic` (zero `Bool` carry/borrow
   branches), branch-free `CTFieldElement` (CT Fermat inversion) and `CTScalar`
   (zero-branch `CTSigningCore.finalizeScalar*`), Renes–Costello–Batina (2015)
   complete projective `a = 0` formulas (`Algorithm 7` / `Algorithm 9`), 4×16

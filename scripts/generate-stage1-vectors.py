@@ -95,7 +95,7 @@ def construct_half_word_round3_carry_pair(n: int) -> tuple[int, int]:
     return a, b
 
 
-def _build_field_vectors(cfg: dict, c: int, p: int, b: int, seed_label: str) -> tuple[list[dict], list[dict], list[dict]]:
+def _build_field_edges(cfg: dict, c: int, p: int, seed_label: str) -> list[int]:
     field_edges = [
         0, 1, 2, c - 1, c, c + 1,
         (1 << 64) - 1, 1 << 64, (1 << 128) - 1, (1 << 192) - 1,
@@ -109,7 +109,34 @@ def _build_field_vectors(cfg: dict, c: int, p: int, b: int, seed_label: str) -> 
         for i in range(6):
             candidate |= ((mask ^ (i * 0x1111)) & 0xFFFFFFFFFFFFFFFF) << (64 * i)
         field_edges.append(candidate % p)
+    return field_edges
 
+
+def _build_field_unary_vectors(field_edges: list[int], p: int) -> list[dict]:
+    small_multipliers = [0, 1, 2, 3, 4, 7, 8, 10, 0xFFFF_FFFF]
+    field_unary = []
+    for x in dict.fromkeys(field_edges):
+        inv = None if x == 0 else pow(x, p - 2, p)
+        sqrt_cand = 0 if x == 0 else pow(x, (p + 1) // 4, p)
+        has_sqrt = (sqrt_cand * sqrt_cand) % p == x
+        small_muls = {str(k): hex48((x * k) % p) for k in small_multipliers}
+        field_unary.append(
+            {
+                "a": hex48(x),
+                "neg": hex48((-x) % p),
+                "double": hex48((2 * x) % p),
+                "sqr": hex48((x * x) % p),
+                "inv": hex48(inv) if inv is not None else None,
+                "hasSqrt": has_sqrt,
+                "sqrt": hex48(sqrt_cand) if has_sqrt else None,
+                "mulSmall": small_muls,
+            }
+        )
+    return field_unary
+
+
+def _build_field_vectors(cfg: dict, c: int, p: int, b: int, seed_label: str) -> tuple[list[dict], list[dict], list[dict]]:
+    field_edges = _build_field_edges(cfg, c, p, seed_label)
     pair_indices = [
         (0, 0), (0, 1), (1, 0), (0, p - 1), (p - 1, 0), (p - 1, 1), (1, p - 1),
         (p - 1, p - 1), (p - 2, p - 1), (p - c, c), (p - c, c - 1), (p - c - 1, c + 1),
@@ -135,26 +162,7 @@ def _build_field_vectors(cfg: dict, c: int, p: int, b: int, seed_label: str) -> 
             }
         )
 
-    small_multipliers = [0, 1, 2, 3, 4, 7, 8, 10, 0xFFFF_FFFF]
-    field_unary = []
-    for x in dict.fromkeys(field_edges):
-        inv = None if x == 0 else pow(x, p - 2, p)
-        sqrt_cand = 0 if x == 0 else pow(x, (p + 1) // 4, p)
-        has_sqrt = (sqrt_cand * sqrt_cand) % p == x
-        small_muls = {str(k): hex48((x * k) % p) for k in small_multipliers}
-        field_unary.append(
-            {
-                "a": hex48(x),
-                "neg": hex48((-x) % p),
-                "double": hex48((2 * x) % p),
-                "sqr": hex48((x * x) % p),
-                "inv": hex48(inv) if inv is not None else None,
-                "hasSqrt": has_sqrt,
-                "sqrt": hex48(sqrt_cand) if has_sqrt else None,
-                "mulSmall": small_muls,
-            }
-        )
-
+    field_unary = _build_field_unary_vectors(field_edges, p)
     curve_rhs_sqrt = []
     for x in range(10):
         rhs = (pow(x, 3, p) + b) % p
